@@ -52,11 +52,11 @@ Explicit user instructions, applicable `AGENTS.md` or skill instructions, and ag
   reminder_threshold_tokens = 334_800
   reminder_message_template = """
 <context_window_reminder>
-{n_remaining} tokens remain before Codex's fallback threshold.
+{n_remaining} tokens remain in the base context budget.
 
 Seek the next natural, resumable stopping point in the current work. A completed step or safe intermediate state is enough, including the current state if already suitable. Continue only as needed to reach that point. Do not start the next step or wait for the whole task to finish. Do not wait for commands and agents that can safely carry over to the new window.
 
-While still seeking a stopping point, recheck with get_context_remaining after substantial work or a large tool result, before doing more work. By 600,000 active-context tokens (184,800 remaining on this model), stop ordinary task work. If the reminder or a check reports 184,800 tokens or fewer remaining, stop immediately. This is a deadline, not a target; only safe interruption and checkpointing may follow.
+While still seeking a stopping point, recheck with get_context_remaining after substantial work or a large tool result, before doing more work. If the reminder or get_context_remaining reports 184,800 tokens or fewer remaining, stop ordinary work immediately and save the checkpoint.
 
 At the stopping point or deadline, follow the $thread-memory checkpoint workflow. Check the main note and relevant topic notes, save what changed, and reuse notes that are already current. Then immediately call new_context and resume the task or give its final answer in the new window.
 </context_window_reminder>
@@ -64,7 +64,7 @@ At the stopping point or deadline, follow the $thread-memory checkpoint workflow
   guidance_message = """
 For tasks that may span context windows, use $thread-memory to maintain a checkpoint across the main note and relevant topic notes. Keep the active goal, constraints, decisions, progress, pending work and next steps in the main note. Keep durable subject-specific details in topic notes. Include a reusable rollout ref for every relevant user request still being solved, as well as important actions and tool calls for future reference. Use a distinctive search phrase when no ref is available. Include the source thread when different and the window number or rollout segment when useful. Keep tool input/output IDs and attachment IDs when relevant.
 
-It is a good idea to take incremental notes while you work so that you do not miss any important info. Update the affected notes as work progresses and replace stale details. You can also use get_context_remaining to find the remaining token budget for better planning. Once the token budget is exhausted, you will lose direct access to the current window and continue in a fresh context window. Use $thread-memory to recover missing context. So be careful not to overrun the context window without a current checkpoint.
+Take incremental notes as you work. Update the affected notes as work progresses and replace stale details. You can also use get_context_remaining to find the remaining token budget for better planning. Once the token budget is exhausted, you will lose direct access to the current window and continue in a fresh context window. Use $thread-memory to recover missing context.
 
 If Previous context window id is present in <context_window>, it means a context reset occurred and this is a new window. After a reset, follow the $thread-memory recovery workflow before resuming. When a rollout ref is known, prefer direct lookup; when it is missing or uncertain, use focused searches or recent transcripts to locate the relevant record first. Confirm the latest user intent and completed actions before continuing.
 """
