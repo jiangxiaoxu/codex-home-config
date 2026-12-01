@@ -66,7 +66,7 @@ For tasks that may span context windows, use $thread-memory to maintain a checkp
 
 Take incremental notes as you work. Update the affected notes as work progresses and replace stale details. You can also use get_context_remaining to find the remaining token budget for better planning. Once the token budget is exhausted, you will lose direct access to the current window and continue in a fresh context window. Use $thread-memory to recover missing context.
 
-If Previous context window id is present in <context_window>, it means a context reset occurred and this is a new window. After a reset, follow the $thread-memory recovery workflow before resuming. When a rollout ref is known, prefer direct lookup; when it is missing or uncertain, use focused searches or recent transcripts to locate the relevant record first. Confirm the latest user intent and completed actions before continuing.
+If Previous context window id is present in <context_window>, it means a context reset occurred and this is a new window. After a reset, follow the $thread-memory recovery workflow before resuming. Confirm the latest user intent and completed actions before continuing.
 """
   auto_compact_fallback_buffer_tokens = 16_384
   auto_compact_fallback_prompt = """
