@@ -62,7 +62,7 @@ At the stopping point or deadline, follow the $thread-memory checkpoint workflow
 </context_window_reminder>
 """
   guidance_message = """
-For tasks that may span context windows, use $thread-memory to maintain a checkpoint across the main note and relevant topic notes. Keep the active goal, constraints, decisions, progress, pending work and next steps in the main note. Keep durable subject-specific details in topic notes. Include a reusable rollout ref for every relevant user request still being solved, as well as important actions and tool calls for future reference. Use a distinctive search phrase when no ref is available. Include the source thread when different and the window number or rollout segment when useful. Keep tool input/output IDs and attachment IDs when relevant.
+For tasks that may span context windows, use $thread-memory to maintain a checkpoint across the main note and relevant topic notes. Keep the active goal, constraints, decisions, progress, pending work and next steps in the main note. Keep durable subject-specific details in topic notes. When an exchange may need to be looked up later, note a distinctive phrase or keywords from it, the approximate time if known, and the source thread if different.
 
 Take incremental notes as you work. Update the affected notes as work progresses and replace stale details. You can also use get_context_remaining to find the remaining token budget for better planning. Once the token budget is exhausted, you will lose direct access to the current window and continue in a fresh context window. Use $thread-memory to recover missing context.
 
