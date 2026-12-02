@@ -1,8 +1,8 @@
 'use strict'
 
-const { mkdirSync, readFileSync, writeFileSync, existsSync, renameSync, unlinkSync } = require('node:fs')
+const { mkdirSync, readFileSync, writeFileSync, existsSync, renameSync, statSync, unlinkSync } = require('node:fs')
 const { createHash, randomUUID } = require('node:crypto')
-const { basename, dirname, resolve } = require('node:path')
+const { basename, dirname, relative, resolve } = require('node:path')
 const process = require('node:process')
 const TOML = require('@iarna/toml')
 const { parseTOML } = require('toml-eslint-parser')
@@ -141,15 +141,12 @@ function parseArguments (argv) {
   return { command, options }
 }
 
-function readTomlFile (filePath, { allowMissing = false } = {}) {
-  return readTomlSnapshot(filePath, { allowMissing }).config
-}
-
 function readTomlSnapshot (filePath, { allowMissing = false } = {}) {
   const resolvedPath = resolve(filePath)
   if (!existsSync(resolvedPath)) {
     if (allowMissing) {
       return {
+        ast: null,
         config: {},
         exists: false,
         fingerprint: null,
@@ -165,6 +162,7 @@ function readTomlSnapshot (filePath, { allowMissing = false } = {}) {
   const content = contentBytes.toString('utf8')
   try {
     return {
+      ast: parseTOML(content),
       config: normalizeDeveloperInstructionNewlines(TOML.parse(content)),
       exists: true,
       fingerprint: getTomlContentFingerprint(contentBytes),
@@ -201,9 +199,10 @@ function normalizeDeveloperInstructionNewlines (value) {
   return value
 }
 
-function renderValidatedTomlContent (filePath, value) {
-  const content = TOML.stringify(orderTopLevelKeys(value))
-  const generatedConfig = parseGeneratedTomlContent(filePath, content)
+function renderValidatedTomlContent (filePath, value, { requireStandaloneTokenBudget = false } = {}) {
+  const generatedContent = TOML.stringify(orderTopLevelKeys(value))
+  const content = requireStandaloneTokenBudget ? ensureStandaloneTokenBudget(generatedContent) : generatedContent
+  const generatedConfig = parseGeneratedTomlContent(filePath, content, { requireStandaloneTokenBudget })
   if (!tomlValuesEqual(generatedConfig, value)) {
     throw new Error(`Refusing to write generated TOML with unexpected semantics to ${resolve(filePath)}.`)
   }
@@ -211,28 +210,34 @@ function renderValidatedTomlContent (filePath, value) {
   return { content, generatedConfig }
 }
 
-function writeMergeInstallTomlFile ({ outputPath, sourceConfig, targetSnapshot }) {
+function writeMergeInstallTomlFile ({ outputPath, sourceConfig, targetSnapshot, replaceLegacyTokenBudget = false, installStandaloneTokenBudget = false }) {
   const { config: targetConfig, text: targetText } = targetSnapshot
   const mergedConfig = buildMergeInstallConfig(sourceConfig, targetConfig)
   const content = buildMergeInstallTomlContent({
     sourceConfig,
     mergedConfig,
     targetConfig,
-    targetText
+    targetText,
+    replaceLegacyTokenBudget,
+    installStandaloneTokenBudget
   })
 
-  const generatedConfig = parseGeneratedTomlContent(outputPath, content)
+  const generatedConfig = parseGeneratedTomlContent(outputPath, content, { requireStandaloneTokenBudget: installStandaloneTokenBudget })
   if (!tomlValuesEqual(generatedConfig, mergedConfig)) {
     throw new Error(`Refusing to write generated TOML with unexpected semantics to ${resolve(outputPath)}.`)
   }
 
-  const expectedSnapshot = resolve(outputPath) === targetSnapshot.resolvedPath ? targetSnapshot : null
+  const expectedSnapshot = relative(outputPath, targetSnapshot.resolvedPath) === '' ? targetSnapshot : null
   writeValidatedTomlContent(outputPath, content, { expectedSnapshot, generatedConfig })
 }
 
-function parseGeneratedTomlContent (filePath, content) {
+function parseGeneratedTomlContent (filePath, content, { requireStandaloneTokenBudget = false } = {}) {
   const resolvedPath = resolve(filePath)
   try {
+    const ast = parseTOML(content)
+    if (requireStandaloneTokenBudget && !hasStandaloneTokenBudget(ast)) {
+      throw new Error('features.token_budget must be defined as a standalone table.')
+    }
     return normalizeDeveloperInstructionNewlines(TOML.parse(content))
   } catch (error) {
     throw new Error(`Refusing to write invalid generated TOML to ${resolvedPath}: ${error.message}`)
@@ -272,40 +277,32 @@ function assertTomlSnapshotUnchanged (filePath, expectedSnapshot) {
   }
 }
 
-function buildMergeInstallTomlContent ({ sourceConfig, mergedConfig, targetConfig = {}, targetText }) {
+function buildMergeInstallTomlContent ({ sourceConfig, mergedConfig, targetConfig = {}, targetText, replaceLegacyTokenBudget = false, installStandaloneTokenBudget = false }) {
   const preservedTargetSections = targetText === null || targetText.length === 0
-    ? { nestedKeyValueContent: new Map(), preferredRoot: '', preservedNodePaths: new Set(), root: '', tables: '' }
-    : collectPreservedTargetTomlSections(targetText, targetConfig, mergedConfig)
-  const sourceContribution = buildMergeInstallSourceContribution(sourceConfig, mergedConfig, targetConfig, preservedTargetSections.preservedNodePaths)
-  const managedContent = insertPreservedNestedKeyValueContent(
+    ? { dottedTableOwners: new Map(), nestedKeyValueContent: new Map(), preferredRoot: '', preservedNodePaths: new Set(), root: '', tables: '' }
+    : collectPreservedTargetTomlSections(targetText, targetConfig, mergedConfig, { replaceLegacyTokenBudget, installStandaloneTokenBudget })
+  const sourceContribution = buildMergeInstallSourceContribution(sourceConfig, mergedConfig, targetConfig, preservedTargetSections.preservedNodePaths, { replaceLegacyTokenBudget })
+  const generatedContent = relocateDottedTableContent(
     TOML.stringify(orderTopLevelKeys(sourceContribution)),
+    preservedTargetSections.dottedTableOwners,
+    preservedTargetSections.nestedKeyValueContent
+  )
+  let content = insertPreservedNestedKeyValueContent(
+    generatedContent,
     preservedTargetSections.nestedKeyValueContent
   )
 
-  if (targetText === null || targetText.length === 0) {
-    return managedContent
+  if (preservedTargetSections.preferredRoot.length > 0 || preservedTargetSections.root.length > 0 || preservedTargetSections.tables.length > 0) {
+    const managedSections = splitTomlRootAndTableContent(content)
+    const preservedRootContent = `${preservedTargetSections.preferredRoot}${preservedTargetSections.root}`
+    const rootContent = preservedRootContent.length === 0
+      ? managedSections.root
+      : [preservedTargetSections.preferredRoot, removeTrailingBlankLines(managedSections.root), preservedTargetSections.root].filter(Boolean).map((part) => part.endsWith('\n') ? part : `${part}\n`).join('')
+    const tableContent = joinTomlFragments(managedSections.tables, preservedTargetSections.tables)
+    content = joinTomlFragments(rootContent, tableContent)
   }
 
-  if (preservedTargetSections.preferredRoot.length === 0 && preservedTargetSections.root.length === 0 && preservedTargetSections.tables.length === 0) {
-    return managedContent
-  }
-
-  const managedSections = splitTomlRootAndTableContent(managedContent)
-  const preservedRootContent = `${preservedTargetSections.preferredRoot}${preservedTargetSections.root}`
-  const rootContent = preservedRootContent.length === 0
-    ? managedSections.root
-    : [preservedTargetSections.preferredRoot, removeTrailingBlankLines(managedSections.root), preservedTargetSections.root].filter(Boolean).map((part) => part.endsWith('\n') ? part : `${part}\n`).join('')
-  const tableContent = joinTomlFragments(managedSections.tables, preservedTargetSections.tables)
-
-  if (rootContent.length === 0) {
-    return tableContent
-  }
-
-  if (tableContent.length === 0) {
-    return rootContent
-  }
-
-  return joinTomlFragments(rootContent, tableContent)
+  return installStandaloneTokenBudget ? ensureStandaloneTokenBudget(content) : content
 }
 
 function joinTomlFragments (leftContent, rightContent) {
@@ -322,11 +319,11 @@ function joinTomlFragments (leftContent, rightContent) {
   return `${normalizedLeft}\n${normalizedRight}`
 }
 
-function buildMergeInstallSourceContribution (sourceConfig, mergedConfig, targetConfig = {}, preservedNodePaths = new Set()) {
+function buildMergeInstallSourceContribution (sourceConfig, mergedConfig, targetConfig = {}, preservedNodePaths = new Set(), { replaceLegacyTokenBudget = false } = {}) {
   const contribution = {}
 
   for (const [key, mergedValue] of Object.entries(mergedConfig)) {
-    if (canPreserveTomlValue(targetConfig, mergedConfig, key)) {
+    if (canPreserveTomlValue(targetConfig, mergedConfig, key) && !(replaceLegacyTokenBudget && key === tokenBudgetPath[0])) {
       continue
     }
 
@@ -384,7 +381,7 @@ function collectPreservedTargetTomlContent (targetText, _sourceConfig, targetCon
   return `${sections.preferredRoot}${sections.root}${sections.tables}`
 }
 
-function collectPreservedTargetTomlSections (targetText, targetConfig, mergedConfig) {
+function collectPreservedTargetTomlSections (targetText, targetConfig, mergedConfig, { replaceLegacyTokenBudget = false, installStandaloneTokenBudget = false } = {}) {
   let targetAst
   try {
     targetAst = parseTOML(targetText)
@@ -392,10 +389,35 @@ function collectPreservedTargetTomlSections (targetText, targetConfig, mergedCon
     throw new Error(`Failed to parse target TOML syntax for syntax-preserving merge: ${error.message}`)
   }
 
+  function preserveOriginalPath (path) {
+    if (replaceLegacyTokenBudget && (isTomlPathPrefix(tokenBudgetPath, path) || isTomlPathPrefix(path, tokenBudgetPath))) {
+      return false
+    }
+    return shouldPreserveTargetTomlPath(path, targetConfig, mergedConfig)
+  }
+
+  function canRenderInlineAssignment (path, mergedValue) {
+    // A standalone token_budget cannot be added below a sealed inline table.
+    if ((replaceLegacyTokenBudget && isTomlPathPrefix(tokenBudgetPath, path)) || (installStandaloneTokenBudget && isTomlPathPrefix(path, tokenBudgetPath))) {
+      return false
+    }
+    return isTomlObject(mergedValue) && !(mergedValue instanceof Date)
+  }
+
   const nodes = targetAst.body[0].body
-  const preservedNodes = nodes.map((node) => shouldPreserveTargetTomlPath(getTomlNodePath(node), targetConfig, mergedConfig))
+  const preservedNodes = nodes.map((node) => preserveOriginalPath(getTomlNodePath(node)))
   const nestedKeyValueContent = new Map()
   const preservedNodePaths = new Set()
+  const dottedTableOwners = new Map()
+  function preserveAssignment (path, tablePath = []) {
+    preservedNodePaths.add(getTomlPathKey(path))
+    // A dotted assignment defines its intermediate tables. They cannot be
+    // defined by another table header in the generated contribution.
+    for (let length = tablePath.length + 1; length < path.length; length += 1) {
+      dottedTableOwners.set(getTomlPathKey(path.slice(0, length)), tablePath)
+    }
+  }
+
   let rootContent = ''
   let preferredRootContent = ''
   let tableContent = ''
@@ -404,8 +426,8 @@ function collectPreservedTargetTomlSections (targetText, targetConfig, mergedCon
     if (!preservedNodes[index] && node.type === 'TOMLKeyValue' && node.value.type === 'TOMLInlineTable') {
       const path = getTomlNodePath(node)
       const mergedValue = getTomlPathValue(mergedConfig, path)
-      if (isTomlObject(mergedValue) && !(mergedValue instanceof Date)) {
-        preservedNodePaths.add(getTomlPathKey(path))
+      if (canRenderInlineAssignment(path, mergedValue)) {
+        preserveAssignment(path)
         rootContent += `${getTomlNodeLeadingComment(targetText, nodes[index - 1], node)}${renderMergedInlineAssignment(targetText, node, getTomlPathValue(targetConfig, path), mergedValue)}`
         continue
       }
@@ -415,7 +437,7 @@ function collectPreservedTargetTomlSections (targetText, targetConfig, mergedCon
     }
 
     if (node.type === 'TOMLKeyValue' && preservedNodes[index]) {
-      preservedNodePaths.add(getTomlPathKey(getTomlNodePath(node)))
+      preserveAssignment(getTomlNodePath(node))
     }
 
     if (node.type === 'TOMLTable' && !preservedNodes[index]) {
@@ -426,13 +448,13 @@ function collectPreservedTargetTomlSections (targetText, targetConfig, mergedCon
       for (let childIndex = 0; childIndex < node.body.length; childIndex += 1) {
         const childNode = node.body[childIndex]
         const childPath = [...tablePath, ...getTomlNodePath(childNode)]
-        const keepOriginal = shouldPreserveTargetTomlPath(childPath, targetConfig, mergedConfig)
+        const keepOriginal = preserveOriginalPath(childPath)
         const mergedValue = getTomlPathValue(mergedConfig, childPath)
-        if (!keepOriginal && (childNode.value.type !== 'TOMLInlineTable' || !isTomlObject(mergedValue) || mergedValue instanceof Date)) {
+        if (!keepOriginal && (childNode.value.type !== 'TOMLInlineTable' || !canRenderInlineAssignment(childPath, mergedValue))) {
           continue
         }
 
-        preservedNodePaths.add(getTomlPathKey(childPath))
+        preserveAssignment(childPath, tablePath)
         const assignment = keepOriginal
           ? targetText.slice(childNode.range[0], findTomlLineEnd(targetText, childNode.range[1]))
           : renderMergedInlineAssignment(targetText, childNode, getTomlPathValue(targetConfig, childPath), mergedValue)
@@ -477,7 +499,7 @@ function collectPreservedTargetTomlSections (targetText, targetConfig, mergedCon
     tableContent += targetText.slice(start, end)
   }
 
-  return { nestedKeyValueContent, preferredRoot: preferredRootContent, preservedNodePaths, root: rootContent, tables: tableContent }
+  return { dottedTableOwners, nestedKeyValueContent, preferredRoot: preferredRootContent, preservedNodePaths, root: rootContent, tables: tableContent }
 }
 
 function splitTomlRootAndTableContent (content) {
@@ -491,10 +513,90 @@ function splitTomlRootAndTableContent (content) {
     return { root: content, tables: '' }
   }
 
+  const tableStart = findTomlLineStart(content, firstTable.range[0])
   return {
-    root: content.slice(0, firstTable.range[0]),
-    tables: content.slice(firstTable.range[0])
+    root: content.slice(0, tableStart),
+    tables: content.slice(tableStart)
   }
+}
+
+function ensureStandaloneTokenBudget (content) {
+  const ast = parseTOML(content)
+  if (hasStandaloneTokenBudget(ast)) return content
+
+  // The serializer uses an inline value for an empty table and omits parent
+  // headers when they contain only child tables. Neither form marks token_budget
+  // as managed, so promote it to an explicit table without rewriting siblings.
+  const nodes = ast.body[0].body
+  let before
+  let after
+  for (let index = 0; index < nodes.length; index += 1) {
+    const node = nodes[index]
+    const tablePath = node.type === 'TOMLTable' ? getTomlNodePath(node) : []
+    if (node.type === 'TOMLTable' && isTomlPathPrefix(tokenBudgetPath, tablePath)) {
+      const offset = index === 0 ? 0 : findTomlLineEnd(content, nodes[index - 1].range[1])
+      before = content.slice(0, offset)
+      after = content.slice(offset)
+      break
+    }
+
+    const assignments = node.type === 'TOMLKeyValue' ? [node] : node.body
+    const emptyTableAssignment = assignments.find((assignment) => {
+      const path = [...tablePath, ...getTomlNodePath(assignment)]
+      return path.length === tokenBudgetPath.length && isTomlPathPrefix(tokenBudgetPath, path) && assignment.value.type === 'TOMLInlineTable' && assignment.value.body.length === 0
+    })
+    if (emptyTableAssignment === undefined) continue
+
+    const owner = node.type === 'TOMLTable' ? node : nodes.filter((candidate) => candidate.type === 'TOMLKeyValue').at(-1)
+    const offset = findTomlLineEnd(content, owner.range[1])
+    const removeOwner = node.type === 'TOMLTable' && node.body.length === 1
+    const assignmentStart = findTomlLineStart(content, removeOwner ? node.range[0] : emptyTableAssignment.range[0])
+    before = content.slice(0, assignmentStart) + content.slice(findTomlLineEnd(content, emptyTableAssignment.range[1]), offset)
+    after = content.slice(offset)
+    break
+  }
+
+  if (before === undefined) throw new Error('Unable to render features.token_budget as a standalone table.')
+  const header = '[features.token_budget]\n'
+  return joinTomlFragments(before, `${header}${after.length > 0 && !/^\r?\n/.test(after) ? '\n' : ''}${after}`)
+}
+
+function relocateDottedTableContent (managedContent, dottedTableOwners, nestedKeyValueContent) {
+  if (dottedTableOwners.size === 0) return managedContent
+
+  const nodes = parseTOML(managedContent).body[0].body.filter((node) => node.type === 'TOMLTable')
+  if (nodes.length === 0) return managedContent
+
+  let root = managedContent.slice(0, findTomlLineStart(managedContent, nodes[0].range[0]))
+  let tables = ''
+  const relocatedAssignments = new Map()
+  for (let index = 0; index < nodes.length; index += 1) {
+    const node = nodes[index]
+    const owner = dottedTableOwners.get(getTomlPathKey(getTomlNodePath(node)))
+    if (owner === undefined) {
+      const start = findTomlLineStart(managedContent, node.range[0])
+      const end = nodes[index + 1] ? findTomlLineStart(managedContent, nodes[index + 1].range[0]) : managedContent.length
+      tables += managedContent.slice(start, end)
+      continue
+    }
+
+    // Keep the original dotted assignments and emit generated sibling values
+    // in the same enclosing table, rather than redefining their shared paths.
+    const prefix = node.key.keys.slice(owner.length).map((key) => managedContent.slice(...key.range)).join('.')
+    const assignments = node.body.map((child) => `${prefix}.${managedContent.slice(child.range[0], findTomlLineEnd(managedContent, child.range[1]))}`).join('')
+    if (owner.length === 0) {
+      root = removeTrailingBlankLines(root) + assignments
+    } else {
+      const ownerKey = getTomlPathKey(owner)
+      relocatedAssignments.set(ownerKey, (relocatedAssignments.get(ownerKey) ?? '') + assignments)
+    }
+  }
+
+  for (const [ownerKey, assignments] of relocatedAssignments) {
+    const entry = nestedKeyValueContent.get(ownerKey)
+    entry.content = assignments + entry.content
+  }
+  return joinTomlFragments(root, tables)
 }
 
 function renderInlineTomlValue (value) {
@@ -569,7 +671,7 @@ function insertPreservedNestedKeyValueContent (managedContent, nestedKeyValueCon
     }
 
     const firstDescendantTable = managedTableNodes.find((node) => isTomlPathPrefix(preservedEntry.pathSegments, getTomlNodePath(node)) && preservedEntry.pathSegments.length < getTomlNodePath(node).length)
-    const offset = firstDescendantTable ? firstDescendantTable.range[0] : managedContent.length
+    const offset = firstDescendantTable ? findTomlLineStart(managedContent, firstDescendantTable.range[0]) : managedContent.length
     insertions.push({
       content: `${offset === managedContent.length && managedContent.length > 0 && !managedContent.endsWith('\n') ? '\n' : ''}${preservedEntry.headerContent}${preservedEntry.content}${preservedEntry.content.endsWith('\n\n') ? '' : '\n'}`,
       offset
@@ -599,10 +701,14 @@ function findTomlLineEnd (content, offset) {
   return lineBreak ? offset + lineBreak.index + lineBreak[0].length : content.length
 }
 
+function findTomlLineStart (content, offset) {
+  return offset === 0 ? 0 : content.lastIndexOf('\n', offset - 1) + 1
+}
+
 function getTomlNodeLeadingComment (content, previousNode, node, fallbackStart = 0) {
   const start = previousNode ? findTomlLineEnd(content, previousNode.range[1]) : fallbackStart
   const trivia = content.slice(start, node.range[0])
-  return /#[^\r\n]*/.test(trivia) ? trivia : ''
+  return /#[^\r\n]*/.test(trivia) ? trivia : content.slice(findTomlLineStart(content, node.range[0]), node.range[0])
 }
 
 function shouldPreserveTargetTomlPath (pathSegments, targetConfig, mergedConfig) {
@@ -887,9 +993,8 @@ function buildPublishedSyncConfig (localConfig, managedConfig) {
   }
 
   const orderedConfig = orderTomlKeysLike(publishedConfig, activeManagedConfig)
-  removeNestedPaths(orderedConfig, syncExcludedNestedPaths)
-  if (isTomlObject(orderedConfig.features)) {
-    delete orderedConfig.features.token_budget
+  for (const pathSegments of [...syncExcludedNestedPaths, tokenBudgetPath]) {
+    removeNestedPath(orderedConfig, pathSegments, { keepTopLevel: pathSegments[0] === 'features' })
   }
   removeRetiredPlugin(orderedConfig)
   return orderedConfig
@@ -940,7 +1045,7 @@ function preserveNestedPath (destinationConfig, sourceConfig, pathSegments) {
   writeNestedPath(destinationConfig, pathSegments, sourceValue)
 }
 
-function removeNestedPath (config, pathSegments) {
+function removeNestedPath (config, pathSegments, { keepTopLevel = false } = {}) {
   if (pathSegments.length === 0) {
     return
   }
@@ -954,10 +1059,10 @@ function removeNestedPath (config, pathSegments) {
     return
   }
 
-  removeNestedPathFromObject(config, config[topLevelKey], topLevelKey, restPath)
+  removeNestedPathFromObject(config, config[topLevelKey], topLevelKey, restPath, !keepTopLevel)
 }
 
-function removeNestedPathFromObject (parent, currentValue, currentKey, remainingPath) {
+function removeNestedPathFromObject (parent, currentValue, currentKey, remainingPath, pruneEmpty = true) {
   if (remainingPath.length === 0) {
     return
   }
@@ -978,7 +1083,7 @@ function removeNestedPathFromObject (parent, currentValue, currentKey, remaining
     removeNestedPathFromObject(currentValue, nextValue, nextKey, restPath)
   }
 
-  if (Object.keys(currentValue).length === 0) {
+  if (pruneEmpty && Object.keys(currentValue).length === 0) {
     delete parent[currentKey]
   }
 }
@@ -1016,20 +1121,41 @@ function isThreadMemoryEnabled (config) {
   return readNestedPath(config, ['plugins', 'thread-memory@jxx-codex-plugins', 'enabled']) === true
 }
 
+function hasStandaloneTokenBudget (ast) {
+  return ast?.body[0].body.some((node) => node.type === 'TOMLTable' && node.kind === 'standard' &&
+    node.resolvedKey.length === tokenBudgetPath.length && isTomlPathPrefix(tokenBudgetPath, node.resolvedKey)) ?? false
+}
+
+function hasNonStandaloneTokenBudget (snapshot) {
+  return readNestedPath(snapshot.config, tokenBudgetPath) !== undefined && !hasStandaloneTokenBudget(snapshot.ast)
+}
+
 function assertBaseConfigFilePath (filePath) {
   if (basename(filePath).toLowerCase() === threadMemoryConfigFileName) {
     throw new Error(`The file ${resolve(filePath)} is reserved for the thread-memory configuration fragment.`)
   }
 }
 
-function readManagedConfigSnapshots (basePath) {
+function readManagedConfigSnapshots (basePath, { ignoreThreadMemory = false } = {}) {
   assertBaseConfigFilePath(basePath)
   const base = readTomlSnapshot(basePath)
-  const threadMemory = readTomlSnapshot(resolve(dirname(base.resolvedPath), threadMemoryConfigFileName))
-  const tokenBudget = readNestedPath(threadMemory.config, tokenBudgetPath)
+  const threadMemoryPath = resolve(dirname(base.resolvedPath), threadMemoryConfigFileName)
 
   if (readNestedPath(base.config, tokenBudgetPath) !== undefined) {
-    throw new Error(`features.token_budget must be managed in ${threadMemory.resolvedPath}, not ${base.resolvedPath}.`)
+    throw new Error(`features.token_budget must be managed in ${threadMemoryPath}, not ${base.resolvedPath}.`)
+  }
+
+  if (ignoreThreadMemory) {
+    if (!statSync(threadMemoryPath, { throwIfNoEntry: false })?.isFile()) {
+      throw new Error(`TOML file was not found: ${threadMemoryPath}`)
+    }
+    return { base, threadMemory: null, tokenBudget: undefined }
+  }
+
+  const threadMemory = readTomlSnapshot(threadMemoryPath)
+  const tokenBudget = readNestedPath(threadMemory.config, tokenBudgetPath)
+  if (tokenBudget !== undefined && !hasStandaloneTokenBudget(threadMemory.ast)) {
+    throw new Error(`features.token_budget must use an explicit [features.token_budget] table in ${threadMemory.resolvedPath}.`)
   }
 
   const otherConfig = cloneTomlValue(threadMemory.config)
@@ -1043,10 +1169,16 @@ function readManagedConfigSnapshots (basePath) {
 
 function mergeInstallConfig ({ sourcePath, targetPath, outputPath, modelCatalogJson }) {
   assertBaseConfigFilePath(outputPath)
+  const targetSnapshot = readTomlSnapshot(targetPath, { allowMissing: true })
+  const replaceLegacyTokenBudget = hasNonStandaloneTokenBudget(targetSnapshot)
   const { base, tokenBudget } = readManagedConfigSnapshots(sourcePath)
   const sourceConfig = base.config
-  const targetSnapshot = readTomlSnapshot(targetPath, { allowMissing: true })
-  if (isThreadMemoryEnabled(targetSnapshot.config) && tokenBudget !== undefined) {
+  const installStandaloneTokenBudget = isThreadMemoryEnabled(targetSnapshot.config) && tokenBudget !== undefined
+  if (installStandaloneTokenBudget) {
+    if (!hasOwn(sourceConfig, 'features') && isTomlObject(targetSnapshot.config.features)) {
+      sourceConfig.features = { ...targetSnapshot.config.features }
+      delete sourceConfig.features.token_budget
+    }
     writeNestedPath(sourceConfig, tokenBudgetPath, tokenBudget)
   }
   if (typeof modelCatalogJson !== 'undefined') {
@@ -1055,26 +1187,35 @@ function mergeInstallConfig ({ sourcePath, targetPath, outputPath, modelCatalogJ
   writeMergeInstallTomlFile({
     outputPath,
     sourceConfig,
-    targetSnapshot
+    targetSnapshot,
+    replaceLegacyTokenBudget,
+    installStandaloneTokenBudget
   })
 }
 
 function publishSyncConfig ({ localPath, managedPath, outputPath }) {
   assertBaseConfigFilePath(outputPath)
-  const localConfig = readTomlFile(localPath)
-  const { base, threadMemory } = readManagedConfigSnapshots(managedPath)
+  const localSnapshot = readTomlSnapshot(localPath)
+  const localConfig = localSnapshot.config
+  const ignoreThreadMemory = hasNonStandaloneTokenBudget(localSnapshot)
+  const { base, threadMemory } = readManagedConfigSnapshots(managedPath, { ignoreThreadMemory })
   const publishedConfig = buildPublishedSyncConfig(localConfig, base.config)
   const baseOutput = renderValidatedTomlContent(outputPath, publishedConfig)
-  const expectedBase = resolve(outputPath) === base.resolvedPath ? base : null
+  const expectedBase = relative(outputPath, base.resolvedPath) === '' ? base : null
+
+  if (ignoreThreadMemory) {
+    writeValidatedTomlContent(outputPath, baseOutput.content, { expectedSnapshot: expectedBase, generatedConfig: baseOutput.generatedConfig })
+    return
+  }
 
   const threadMemoryOutputPath = resolve(dirname(resolve(outputPath)), threadMemoryConfigFileName)
-  const expectedThreadMemory = threadMemoryOutputPath === threadMemory.resolvedPath ? threadMemory : null
+  const expectedThreadMemory = relative(threadMemoryOutputPath, threadMemory.resolvedPath) === '' ? threadMemory : null
   const localTokenBudget = readNestedPath(localConfig, tokenBudgetPath)
   let threadMemoryOutput
   if (isThreadMemoryEnabled(localConfig) && localTokenBudget !== undefined) {
     const publishedFragment = {}
     writeNestedPath(publishedFragment, tokenBudgetPath, localTokenBudget)
-    threadMemoryOutput = renderValidatedTomlContent(threadMemoryOutputPath, orderTomlKeysLike(publishedFragment, threadMemory.config))
+    threadMemoryOutput = renderValidatedTomlContent(threadMemoryOutputPath, orderTomlKeysLike(publishedFragment, threadMemory.config), { requireStandaloneTokenBudget: true })
   } else if (expectedThreadMemory === null) {
     threadMemoryOutput = { content: threadMemory.text, generatedConfig: threadMemory.config }
   }

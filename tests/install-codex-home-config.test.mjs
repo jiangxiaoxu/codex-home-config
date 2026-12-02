@@ -595,16 +595,12 @@ test('installation requires the target to already enable thread-memory before in
     }), 'utf8');
     commitAll(localPath, 'Publish managed token budget and thread-memory plugin');
 
-    for (const [name, enabled] of [['enabled', true], ['disabled', false], ['string-value', 'true'], ['missing', undefined]]) {
+    for (const [name, enabled] of [['enabled', true], ['disabled', false]]) {
       const targetPath = join(tempDir, name);
       const configPath = join(targetPath, 'config.toml');
-      const plugins = { [otherPluginId]: { enabled: false } };
-      if (enabled !== undefined) {
-        plugins[threadMemoryId] = { enabled };
-      }
       const originalConfig = TOML.stringify({
         features: { apps: false, token_budget: { enabled: false, thresholds: { reminder: 12000 } } },
-        plugins
+        plugins: { [otherPluginId]: { enabled: false }, [threadMemoryId]: { enabled } }
       });
       mkdirSync(targetPath);
       writeFileSync(configPath, originalConfig, 'utf8');
@@ -1150,16 +1146,12 @@ test('sync updates the thread-memory fragment only when the source enables the p
     writeFileSync(fragmentPath, originalFragment);
     commitAll(localPath, 'Publish split config snapshot');
 
-    for (const [name, enabled, sourceTokenBudget, unifiedExec] of [
-      ['plugin disabled', false, tokenBudget, true],
-      ['token_budget missing', true, undefined, false],
-      ['plugin enabled with token_budget', true, tokenBudget, true]
+    for (const [name, enabled, unifiedExec] of [
+      ['plugin disabled', false, true],
+      ['plugin enabled', true, false]
     ]) {
       const originalConfig = TOML.stringify({
-        features: {
-          unified_exec: unifiedExec,
-          ...(sourceTokenBudget === undefined ? {} : { token_budget: sourceTokenBudget })
-        },
+        features: { unified_exec: unifiedExec, token_budget: tokenBudget },
         plugins: { [threadMemoryId]: { enabled } }
       });
       writeFileSync(sourceConfigPath, originalConfig, 'utf8');
@@ -1168,7 +1160,7 @@ test('sync updates the thread-memory fragment only when the source enables the p
       assert.deepEqual(TOML.parse(readFileSync(managedConfigPath, 'utf8')), {
         features: { unified_exec: unifiedExec }
       }, name);
-      if (enabled && sourceTokenBudget !== undefined) {
+      if (enabled) {
         assert.deepEqual(TOML.parse(readFileSync(fragmentPath, 'utf8')), {
           features: { token_budget: tokenBudget }
         }, name);

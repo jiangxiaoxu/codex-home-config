@@ -75,22 +75,22 @@ pwsh -NoProfile -File .\install-codex-home-config.ps1 -TargetCodexPath '<path>' 
 
 ## config.toml 同步策略
 
-配置 snapshot 由两个必需的 TOML 文件组成. `managed/config.toml` 存放基础配置, `managed/config-thread-memory.toml` 仅存放 `[features.token_budget]` 及其子项. 片段允许为空, 表示不安装该配置. 安装器根据目标安装前的配置决定是否组合该片段, 并在目标目录生成单个 `config.toml`.
+配置 snapshot 由两个必需的 TOML 文件组成. `managed/config.toml` 存放基础配置, `managed/config-thread-memory.toml` 仅存放显式的 `[features.token_budget]` table 及其子项. 片段允许为空, 表示不安装该配置. 安装器根据目标安装前的配置决定是否组合该片段, 并在目标目录生成单个 `config.toml`.
 
-同步脚本不会上传完整的 `config.toml`. 默认只同步 `managed/config.toml` 中已经管理的顶层配置, 并排除 `features.token_budget` 及下方列出的配置. `apps` 整张 table 都不会上传. `mcp_servers`, `plugins` 和 `marketplaces` 按仓库中已经管理的名称过滤, 本地新增的条目不会自动进入仓库. `mcp_servers` 筛选后为空时省略整个配置项. `hooks` 只同步 managed snapshot 已管理的字段.
+同步脚本不会上传完整的 `config.toml`. 默认只同步 `managed/config.toml` 中已经管理的顶层配置, 并排除 `features.token_budget` 及下方列出的配置. 基础快照和本机均有 `[features]` 时, 即使筛选后为空仍保留该 table, 以便后续同步普通 feature. `apps` 整张 table 都不会上传. `mcp_servers`, `plugins` 和 `marketplaces` 按仓库中已经管理的名称过滤, 本地新增的条目不会自动进入仓库. `mcp_servers` 筛选后为空时省略整个配置项. `hooks` 只同步 managed snapshot 已管理的字段.
 
-仅在本地 `[plugins."thread-memory@jxx-codex-plugins"]` 的 `enabled` 为布尔值 `true`, 且本地配置存在 `features.token_budget` 时, 才同步 `managed/config-thread-memory.toml`. 插件未启用、未配置或本地缺少 `features.token_budget` 时, 保留已有片段的原文.
+仅在本地 `[plugins."thread-memory@jxx-codex-plugins"]` 的 `enabled` 为布尔值 `true`, 且本地配置使用显式 `[features.token_budget]` table 时, 才同步 `managed/config-thread-memory.toml`. 插件未启用、未配置、本地缺少该 table 或使用旧式 dotted key/inline table 等定义时, 保留已有片段的原文.
 
-安装时, `config.toml` 使用 syntax-preserving merge. `mcp_servers`, `plugins` 和 `marketplaces` 按名称合并, `hooks` 按 snapshot 管理的字段合并. 以下配置有专门的移除规则.
+安装时, `config.toml` 使用 syntax-preserving merge. 输入和生成的 TOML 均通过严格的语法校验, 写入前还会验证生成内容的语义. `mcp_servers`, `plugins` 和 `marketplaces` 按名称合并, `hooks` 按 snapshot 管理的字段合并. 以下配置有专门的移除规则.
 
 - 始终移除 `model_context_window` 和 `notice.model_migrations`.
-- 仅在目标 `config.toml` 安装前的 `[plugins."thread-memory@jxx-codex-plugins"]` 中的 `enabled` 为布尔值 `true` 时, 才应用 `managed/config-thread-memory.toml` 中的 `[features.token_budget]`. 插件未启用或片段为空时, 移除目标配置中的整个 `features.token_budget` 及其子项.
+- 仅在目标 `config.toml` 安装前的 `[plugins."thread-memory@jxx-codex-plugins"]` 中的 `enabled` 为布尔值 `true` 时, 才应用 `managed/config-thread-memory.toml` 中的显式 `[features.token_budget]` table. 目标中已有的旧式 dotted key/inline table 等定义会被清理, 满足安装条件时以显式 table 替换. 插件未启用或片段为空时, 移除目标配置中的整个 `features.token_budget` 及其子项. 基础快照缺少 `[features]` 时, 保留目标的其他 feature.
 - `managed/config.toml` 缺少顶层 `agents` 时, 删除本地整个 `agents` 配置及其所有子项. 快照定义 `agents` 时, 按快照整表替换, 移除本地独有的子项.
 - 发布同步和安装都移除各自输出中的 `plugins."context-window-rollover-reminder@jxx-codex-plugins"`, 以及 `hooks.state` 下以 `context-window-rollover-reminder@jxx-codex-plugins:` 开头的全部条目. 共享的 `marketplaces.jxx-codex-plugins` 继续按现有规则同步和合并. 清理范围限于输出的 `config.toml`.
 
 其他未管理或未变化的顶层条目/表块会保留原始引号, 注释, 布局和行尾. `node_repl` 不参与同步, 因而保留目标文件中的原文.
 
-安装时在 TOML 对象层组合配置, 基础配置在先, `token_budget` 追加为 `features` 的末项. 安装生成的 managed 更新片段遵循组合后的顺序. publish-sync 分别保留两个 snapshot 文件中已有字段的顺序, 包括嵌套表和 allowlisted MCP child; 允许同步的新增字段按本地顺序追加, 字段值和数组元素顺序以本地配置为准. 顶层条目和 MCP child 仍受现有 allowlist 限制. 未管理的目标顶层条目/表块保留原文中的相对位置.
+安装时在 TOML 对象层组合配置, 基础配置在先, `token_budget` 追加为 `features` 的末项. 安装生成的 managed 更新片段遵循组合后的顺序; 与目标 dotted key 的隐式 table 定义冲突时, 在原作用域生成需要更新的字段. publish-sync 分别保留两个 snapshot 文件中已有字段的顺序, 包括嵌套表和 allowlisted MCP child; 允许同步的新增字段按本地顺序追加, 字段值和数组元素顺序以本地配置为准. 顶层条目和 MCP child 仍受现有 allowlist 限制. 未管理的目标顶层条目/表块保留原文中的相对位置.
 
 例如, 本机包含 `apps.github`, `apps.local_app`, `mcp_servers.docs` 和 `mcp_servers.local_mcp`, 仓库已管理 `mcp_servers.docs`:
 

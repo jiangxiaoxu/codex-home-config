@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync, readFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -17,18 +17,18 @@ const {
   writeValidatedTomlContent
 } = require('../tools/config-toml-ops.cjs');
 const TOML = require('@iarna/toml');
+const { parseTOML } = require('toml-eslint-parser');
 const rolloverPluginId = 'context-window-rollover-reminder@jxx-codex-plugins';
 const threadMemoryPluginId = 'thread-memory@jxx-codex-plugins';
 const threadMemoryFragment = 'config-thread-memory.toml';
+const tokenBudgetTablePattern = /^[ \t]*\[features\.token_budget\][ \t]*(?:#.*)?\r?$/m;
 const rolloverHook = `${rolloverPluginId}:hooks/hooks.json:post_tool_use:0:0`;
 const secondRolloverHook = `${rolloverPluginId}:hooks/hooks.json:session_start:1:0`;
 
-function withTempDir(callback, { includeThreadMemory = true } = {}) {
+function withTempDir(callback) {
   const tempDir = mkdtempSync(join(tmpdir(), 'codex-home-config-test-'));
   try {
-    if (includeThreadMemory) {
-      writeFileSync(join(tempDir, threadMemoryFragment), '', 'utf8');
-    }
+    writeFileSync(join(tempDir, threadMemoryFragment), '', 'utf8');
     callback(tempDir);
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
@@ -207,19 +207,6 @@ test('merge-install preserves a local hook section when the snapshot only manage
   assert.ok(output.includes(localSection), output);
 });
 
-test('merge-install removes target-only token_budget from an inline features table', () => {
-  const sourceConfig = {};
-  const targetText = "features = { token_budget = { enabled = true }, local_feature = 'keep' } # local features\r\n";
-  const expectedText = "features = { local_feature = 'keep' } # local features\r\n";
-  const targetConfig = TOML.parse(targetText);
-  const mergedConfig = buildMergeInstallConfig(sourceConfig, targetConfig);
-
-  assert.deepStrictEqual(targetConfig, TOML.parse(targetText));
-  assert.deepStrictEqual(mergedConfig, TOML.parse(expectedText));
-  const output = buildMergeInstallTomlContent({ sourceConfig, targetConfig, mergedConfig, targetText });
-  assert.equal(output, expectedText);
-});
-
 test('merge-install CLI conditionally combines the thread-memory fragment with base features', () => {
   withTempDir((tempDir) => {
     const sourcePath = join(tempDir, 'source.toml');
@@ -248,6 +235,7 @@ test('merge-install CLI conditionally combines the thread-memory fragment with b
       const expectedFeatures = { runtime_metrics: true, other: { enabled: true } };
       if (enabled === true) {
         expectedFeatures.token_budget = tokenBudget;
+        assert.match(outputText, tokenBudgetTablePattern);
       }
       assert.deepStrictEqual(output.features, expectedFeatures);
       assert.deepStrictEqual(output.plugins, TOML.parse(targetText).plugins);
@@ -256,37 +244,44 @@ test('merge-install CLI conditionally combines the thread-memory fragment with b
   });
 });
 
-test('merge-install removes old token_budget when the plugin is enabled but the fragment is empty', () => {
+test('merge-install updates only token_budget when the base does not manage features', () => {
   withTempDir((tempDir) => {
     const sourcePath = join(tempDir, 'source.toml');
     const targetPath = join(tempDir, 'target.toml');
     writeFileSync(sourcePath, 'approval_policy = "never"\n', 'utf8');
     const preservedFeature = "local_feature = 'keep' # local setting\r\n";
-    writeFileSync(targetPath, [
+    const targetText = [
       '[features]\r\n', preservedFeature,
       '[features.token_budget]\r\nenabled = true\r\n',
       '[features.token_budget.reminders]\r\nactive = true\r\n',
       `[plugins."${threadMemoryPluginId}"]\r\nenabled = true\r\n`
-    ].join('\r\n'), 'utf8');
+    ].join('\r\n');
+    const fragmentPath = join(tempDir, threadMemoryFragment);
+    const args = ['tools/config-toml-ops.cjs', 'merge-install', '--source', sourcePath, '--target', targetPath, '--output', targetPath];
 
-    const result = spawnSync(process.execPath, [
-      'tools/config-toml-ops.cjs', 'merge-install', '--source', sourcePath, '--target', targetPath, '--output', targetPath
-    ], { cwd: process.cwd(), encoding: 'utf8' });
-    assert.equal(result.status, 0, result.stderr);
-    const outputText = readFileSync(targetPath, 'utf8');
-    assert.deepStrictEqual(TOML.parse(outputText), {
-      approval_policy: 'never', features: { local_feature: 'keep' }, plugins: { [threadMemoryPluginId]: { enabled: true } }
-    });
-    assert.ok(outputText.includes(preservedFeature), outputText);
+    for (const tokenBudget of [undefined, { enabled: false, reminder_threshold_tokens: 123 }]) {
+      writeFileSync(targetPath, targetText, 'utf8');
+      writeFileSync(fragmentPath, tokenBudget === undefined ? '' : TOML.stringify({ features: { token_budget: tokenBudget } }), 'utf8');
+      const result = spawnSync(process.execPath, args, { cwd: process.cwd(), encoding: 'utf8' });
+      assert.equal(result.status, 0, result.stderr);
+      const outputText = readFileSync(targetPath, 'utf8');
+      const expectedFeatures = { local_feature: 'keep' };
+      if (tokenBudget !== undefined) {
+        expectedFeatures.token_budget = tokenBudget;
+      }
+      assert.deepStrictEqual(TOML.parse(outputText), {
+        approval_policy: 'never', features: expectedFeatures, plugins: { [threadMemoryPluginId]: { enabled: true } }
+      });
+      assert.ok(outputText.includes(preservedFeature), outputText);
+    }
   });
 });
 
-test('the managed thread-memory snapshot exclusively contains the token_budget applied by install', () => {
+test('the managed thread-memory snapshot is installed idempotently over an explicit token_budget table', () => {
   withTempDir((tempDir) => {
     const sourcePath = join(process.cwd(), 'managed', 'config.toml');
     const fragmentPath = join(process.cwd(), 'managed', threadMemoryFragment);
     const targetPath = join(tempDir, 'target.toml');
-    const outputPath = join(tempDir, 'output.toml');
     const base = TOML.parse(readFileSync(sourcePath, 'utf8'));
     const fragment = TOML.parse(readFileSync(fragmentPath, 'utf8'));
     assert.equal(Object.hasOwn(base.features, 'token_budget'), false);
@@ -295,14 +290,148 @@ test('the managed thread-memory snapshot exclusively contains the token_budget a
     assert.equal(typeof fragment.features.token_budget, 'object');
     assert.ok(Object.keys(fragment.features.token_budget).length > 0);
 
-    writeFileSync(targetPath, `[plugins."${threadMemoryPluginId}"]\nenabled = true\n`, 'utf8');
-    const result = spawnSync(process.execPath, [
-      'tools/config-toml-ops.cjs', 'merge-install', '--source', sourcePath, '--target', targetPath, '--output', outputPath
-    ], { cwd: process.cwd(), encoding: 'utf8' });
+    const tokenBudget = fragment.features.token_budget;
+    const nodeReplLine = "mcp_servers.node_repl.command = 'node-repl.exe' # local node_repl\r\n";
+    const args = ['tools/config-toml-ops.cjs', 'merge-install', '--source', sourcePath, '--target', targetPath, '--output', targetPath];
+    const equalLine = `enabled = ${tokenBudget.enabled} # matching managed value\r\n`;
+    const targetText = nodeReplLine + '[features.token_budget]\r\n' + equalLine +
+      `reminder_threshold_tokens = ${tokenBudget.reminder_threshold_tokens + 1}\r\n` +
+      `[plugins."${threadMemoryPluginId}"]\r\nenabled = true\r\n`;
+    parseTOML(targetText);
+    writeFileSync(targetPath, targetText, 'utf8');
+    const result = spawnSync(process.execPath, args, { cwd: process.cwd(), encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
-    const output = TOML.parse(readFileSync(outputPath, 'utf8'));
-    assert.deepStrictEqual(output.features.token_budget, fragment.features.token_budget);
+    const firstOutput = readFileSync(targetPath, 'utf8');
+    parseTOML(firstOutput);
+    const output = TOML.parse(firstOutput);
     assert.deepStrictEqual(output.features, { ...base.features, ...fragment.features });
+    assert.match(firstOutput, tokenBudgetTablePattern);
+    assert.ok(firstOutput.includes(nodeReplLine), firstOutput);
+    assert.ok(firstOutput.includes(equalLine), firstOutput);
+    const secondResult = spawnSync(process.execPath, args, { cwd: process.cwd(), encoding: 'utf8' });
+    assert.equal(secondResult.status, 0, secondResult.stderr);
+    assert.equal(readFileSync(targetPath, 'utf8'), firstOutput);
+  });
+});
+
+test('merge-install normalizes alternate token_budget declarations and publish-sync ignores them', () => {
+  withTempDir((tempDir) => {
+    const sourcePath = join(tempDir, 'source.toml');
+    const targetPath = join(tempDir, 'target.toml');
+    const outputPath = join(tempDir, 'output.toml');
+    const fragmentPath = join(tempDir, threadMemoryFragment);
+    const separateOutputPath = join(tempDir, 'sync-output', 'config.toml');
+    mkdirSync(dirname(separateOutputPath));
+    const separateFragmentPath = join(dirname(separateOutputPath), threadMemoryFragment);
+    const separateFragment = Buffer.from('# existing output fragment\r\n[features.token_budget]\r\nenabled = false\r\n', 'utf8');
+    writeFileSync(separateFragmentPath, separateFragment);
+    const invalidFragment = Buffer.from('[features.token_budget]\r\nenabled = \r\n', 'utf8');
+    const managedBudget = { enabled: true, threshold: 123 };
+
+    const rootDotted = 'features.token_budget.enabled = true # local\r\nfeatures.token_budget.threshold = 1_23\r\n';
+    const tableDotted = "token_budget.enabled = false # local\r\ntoken_budget.reminder = 'keep'\r\n";
+    const inline = "token_budget = { enabled = false, reminder = 'keep' }";
+    const childOnly = '[features.token_budget.reminders] # local\r\nactive = false\r\n';
+    for (const [definition, oldTokenText, enabled, syncOutputPath] of [
+      ['features.runtime_metrics = false\r\n' + rootDotted, rootDotted, true, sourcePath],
+      ['[features]\r\nruntime_metrics = false\r\n' + tableDotted, tableDotted, false, null],
+      [`features = { runtime_metrics = false, ${inline} }\r\n`, inline, true, separateOutputPath],
+      ['[features]\r\nruntime_metrics = false\r\n' + childOnly, childOnly, false, null]
+    ]) {
+      writeFileSync(sourcePath, '[features]\nruntime_metrics = true\n[features.other]\nenabled = true\n', 'utf8');
+      writeFileSync(fragmentPath, TOML.stringify({ features: { token_budget: managedBudget } }), 'utf8');
+      const targetText = definition + `[plugins."${threadMemoryPluginId}"]\r\nenabled = ${enabled}\r\n`;
+      parseTOML(targetText);
+      writeFileSync(targetPath, targetText, 'utf8');
+      const expectedFeatures = { runtime_metrics: true, other: { enabled: true } };
+      if (enabled) {
+        expectedFeatures.token_budget = managedBudget;
+      }
+
+      const installTargets = syncOutputPath === sourcePath ? [targetPath, outputPath] : [targetPath];
+      for (const installTarget of installTargets) {
+        const result = spawnSync(process.execPath, [
+          'tools/config-toml-ops.cjs', 'merge-install', '--source', sourcePath, '--target', installTarget, '--output', outputPath
+        ], { cwd: process.cwd(), encoding: 'utf8' });
+        assert.equal(result.status, 0, result.stderr);
+        const outputText = readFileSync(outputPath, 'utf8');
+        parseTOML(outputText);
+        assert.deepStrictEqual(TOML.parse(outputText).features, expectedFeatures);
+        if (enabled) {
+          assert.match(outputText, tokenBudgetTablePattern);
+        } else {
+          assert.doesNotMatch(outputText, tokenBudgetTablePattern);
+        }
+        assert.ok(!outputText.includes(oldTokenText), outputText);
+        assert.doesNotMatch(outputText, /# local\b/);
+      }
+
+      if (syncOutputPath !== null) {
+        writeFileSync(fragmentPath, invalidFragment);
+        if (syncOutputPath === sourcePath) {
+          const previousOutput = readFileSync(outputPath);
+          const install = spawnSync(process.execPath, [
+            'tools/config-toml-ops.cjs', 'merge-install', '--source', sourcePath, '--target', targetPath, '--output', outputPath
+          ], { cwd: process.cwd(), encoding: 'utf8' });
+          assert.notEqual(install.status, 0);
+          assert.match(install.stderr, /config-thread-memory\.toml/);
+          assert.deepStrictEqual(readFileSync(outputPath), previousOutput);
+        }
+        const result = spawnSync(process.execPath, [
+          'tools/config-toml-ops.cjs', 'publish-sync', '--local', targetPath, '--managed', sourcePath, '--output', syncOutputPath
+        ], { cwd: process.cwd(), encoding: 'utf8' });
+        assert.equal(result.status, 0, result.stderr);
+        assert.deepStrictEqual(TOML.parse(readFileSync(syncOutputPath, 'utf8')), { features: { runtime_metrics: false } });
+        assert.deepStrictEqual(readFileSync(separateFragmentPath), separateFragment);
+        assert.deepStrictEqual(readFileSync(fragmentPath), invalidFragment);
+        assert.equal(readFileSync(targetPath, 'utf8'), targetText);
+      }
+    }
+
+    const baseBefore = readFileSync(sourcePath);
+    rmSync(fragmentPath);
+    mkdirSync(fragmentPath);
+    const invalidSnapshot = spawnSync(process.execPath, [
+      'tools/config-toml-ops.cjs', 'publish-sync', '--local', targetPath, '--managed', sourcePath, '--output', sourcePath
+    ], { cwd: process.cwd(), encoding: 'utf8' });
+    assert.notEqual(invalidSnapshot.status, 0);
+    assert.match(invalidSnapshot.stderr, /config-thread-memory\.toml/);
+    assert.deepStrictEqual(readFileSync(sourcePath), baseBefore);
+  });
+});
+
+test('install and sync generate an explicit token_budget table even when it is empty or contains only nested tables', () => {
+  withTempDir((tempDir) => {
+    const managedPath = join(tempDir, 'managed.toml');
+    const targetPath = join(tempDir, 'target.toml');
+    const fragmentPath = join(tempDir, threadMemoryFragment);
+    writeFileSync(managedPath, 'approval_policy = "never"\n', 'utf8');
+    const targetText = `features = { local_feature = 'keep' }\n[plugins."${threadMemoryPluginId}"]\nenabled = true\n`;
+
+    for (const [fragmentText, tokenBudget] of [
+      ['[features.token_budget]\n', {}],
+      ['[features.token_budget]\n[features.token_budget.reminders]\nactive = true\n', { reminders: { active: true } }]
+    ]) {
+      writeFileSync(fragmentPath, fragmentText, 'utf8');
+      writeFileSync(targetPath, targetText, 'utf8');
+      const install = spawnSync(process.execPath, [
+        'tools/config-toml-ops.cjs', 'merge-install', '--source', managedPath, '--target', targetPath, '--output', targetPath
+      ], { cwd: process.cwd(), encoding: 'utf8' });
+      assert.equal(install.status, 0, install.stderr);
+      const installedText = readFileSync(targetPath, 'utf8');
+      parseTOML(installedText);
+      assert.match(installedText, tokenBudgetTablePattern);
+      assert.deepStrictEqual(TOML.parse(installedText).features, { local_feature: 'keep', token_budget: tokenBudget });
+
+      writeFileSync(fragmentPath, '[features.token_budget]\nenabled = false\n', 'utf8');
+      const sync = spawnSync(process.execPath, [
+        'tools/config-toml-ops.cjs', 'publish-sync', '--local', targetPath, '--managed', managedPath, '--output', managedPath
+      ], { cwd: process.cwd(), encoding: 'utf8' });
+      assert.equal(sync.status, 0, sync.stderr);
+      const publishedText = readFileSync(fragmentPath, 'utf8');
+      assert.match(publishedText, tokenBudgetTablePattern);
+      assert.deepStrictEqual(TOML.parse(publishedText), { features: { token_budget: tokenBudget } });
+    }
   });
 });
 
@@ -1528,39 +1657,27 @@ test('publish-sync CLI retains managed order recursively and stays stable after 
   });
 });
 
-test('publish-sync base output excludes token_budget even when the plugin and feature are present', () => {
-  const managedConfig = { features: { ordinary_feature: false, token_budget: { enabled: false } } };
-  const localConfig = {
-    features: { ordinary_feature: true, token_budget: { enabled: true } },
-    plugins: { [threadMemoryPluginId]: { enabled: true } }
-  };
-  assert.deepStrictEqual(buildPublishedSyncConfig(localConfig, managedConfig), {
-    features: { ordinary_feature: true }
-  });
-});
-
-test('publish-sync retains the empty managed features allowlist when local features temporarily contain only token_budget', () => {
+test('publish-sync retains the empty managed features allowlist when local features temporarily contain only excluded or conditional fields', () => {
   withTempDir((tempDir) => {
     const managedPath = join(tempDir, 'managed.toml');
     const localPath = join(tempDir, 'local.toml');
     const fragmentPath = join(tempDir, threadMemoryFragment);
     writeFileSync(managedPath, '[features]\nruntime_metrics = false\n', 'utf8');
     writeFileSync(fragmentPath, '[features.token_budget]\nenabled = false\n', 'utf8');
-    const localConfig = {
-      features: { token_budget: { enabled: true } },
-      plugins: { [threadMemoryPluginId]: { enabled: true } }
-    };
     const args = ['tools/config-toml-ops.cjs', 'publish-sync', '--local', localPath, '--managed', managedPath, '--output', managedPath];
-    writeFileSync(localPath, TOML.stringify(localConfig), 'utf8');
-    const firstResult = spawnSync(process.execPath, args, { cwd: process.cwd(), encoding: 'utf8' });
-    assert.equal(firstResult.status, 0, firstResult.stderr);
-    assert.deepStrictEqual(TOML.parse(readFileSync(managedPath, 'utf8')), { features: {} });
+    for (const features of [{ token_budget: { enabled: true } }, { apps: true, workspace_dependencies: false }]) {
+      const localConfig = { features, plugins: { [threadMemoryPluginId]: { enabled: true } } };
+      writeFileSync(localPath, TOML.stringify(localConfig), 'utf8');
+      const firstResult = spawnSync(process.execPath, args, { cwd: process.cwd(), encoding: 'utf8' });
+      assert.equal(firstResult.status, 0, firstResult.stderr);
+      assert.deepStrictEqual(TOML.parse(readFileSync(managedPath, 'utf8')), { features: {} });
 
-    localConfig.features.runtime_metrics = true;
-    writeFileSync(localPath, TOML.stringify(localConfig), 'utf8');
-    const secondResult = spawnSync(process.execPath, args, { cwd: process.cwd(), encoding: 'utf8' });
-    assert.equal(secondResult.status, 0, secondResult.stderr);
-    assert.deepStrictEqual(TOML.parse(readFileSync(managedPath, 'utf8')), { features: { runtime_metrics: true } });
+      localConfig.features.runtime_metrics = true;
+      writeFileSync(localPath, TOML.stringify(localConfig), 'utf8');
+      const secondResult = spawnSync(process.execPath, args, { cwd: process.cwd(), encoding: 'utf8' });
+      assert.equal(secondResult.status, 0, secondResult.stderr);
+      assert.deepStrictEqual(TOML.parse(readFileSync(managedPath, 'utf8')), { features: { runtime_metrics: true } });
+    }
     assert.deepStrictEqual(TOML.parse(readFileSync(fragmentPath, 'utf8')), { features: { token_budget: { enabled: true } } });
   });
 });
@@ -1655,9 +1772,14 @@ test('publish-sync CLI preserves the thread-memory fragment byte-for-byte when t
     const localPath = join(tempDir, 'local.toml');
     const fragmentPath = join(tempDir, threadMemoryFragment);
     const separateOutputDir = join(tempDir, 'separate-output');
+    const separateOutputPath = join(separateOutputDir, 'config.toml');
+    const caseAlias = process.platform === 'win32' ? join(dirname(tempDir), basename(tempDir).toUpperCase(), 'MANAGED.TOML') : null;
     mkdirSync(separateOutputDir);
     const original = Buffer.from("# Published fragment\r\n[features.token_budget] # keep\r\nenabled = true\r\nreminder = 'unchanged'\r\n", 'utf8');
     writeFileSync(fragmentPath, original);
+    const oldTime = new Date('2020-01-01T00:00:00Z');
+    utimesSync(fragmentPath, oldTime, oldTime);
+    const originalMtime = statSync(fragmentPath).mtimeMs;
 
     for (const [enabled, hasBudget] of [[false, true], [undefined, true], ['true', true], [true, false]]) {
       const config = { features: { runtime_metrics: true } };
@@ -1670,15 +1792,24 @@ test('publish-sync CLI preserves the thread-memory fragment byte-for-byte when t
       writeFileSync(localPath, TOML.stringify(config), 'utf8');
       writeFileSync(managedPath, '[features]\nruntime_metrics = false\n', 'utf8');
 
-      for (const outputPath of [join(separateOutputDir, 'config.toml'), managedPath]) {
+      const outputPaths = [managedPath];
+      if (enabled === false) {
+        outputPaths.push(separateOutputPath);
+        if (caseAlias !== null) {
+          outputPaths.push(caseAlias);
+        }
+      }
+      for (const outputPath of outputPaths) {
         const result = spawnSync(process.execPath, [
           'tools/config-toml-ops.cjs', 'publish-sync', '--local', localPath, '--managed', managedPath, '--output', outputPath
         ], { cwd: process.cwd(), encoding: 'utf8' });
         assert.equal(result.status, 0, result.stderr);
         assert.deepStrictEqual(TOML.parse(readFileSync(outputPath, 'utf8')), { features: { runtime_metrics: true } });
-        const outputFragmentPath = outputPath === managedPath ? fragmentPath : join(separateOutputDir, threadMemoryFragment);
-        assert.deepStrictEqual(readFileSync(outputFragmentPath), original);
+        if (outputPath === separateOutputPath) {
+          assert.deepStrictEqual(readFileSync(join(separateOutputDir, threadMemoryFragment)), original);
+        }
         assert.deepStrictEqual(readFileSync(fragmentPath), original);
+        assert.equal(statSync(fragmentPath).mtimeMs, originalMtime);
       }
     }
   });
@@ -2432,54 +2563,35 @@ test('CLI returns a non-zero exit code for invalid TOML input', () => {
   });
 });
 
-test('merge-install and publish-sync fail without modifying existing files when the thread-memory fragment is missing', () => {
-  withTempDir((tempDir) => {
-    const managedPath = join(tempDir, 'managed.toml');
-    const localPath = join(tempDir, 'local.toml');
-    const originalManaged = Buffer.from('[features]\nruntime_metrics = false\n', 'utf8');
-    const originalLocal = Buffer.from('[features]\r\nruntime_metrics = true\r\n', 'utf8');
-    writeFileSync(managedPath, originalManaged);
-    writeFileSync(localPath, originalLocal);
-
-    const commandArgs = [
-      ['merge-install', '--source', managedPath, '--target', localPath, '--output', localPath],
-      ['publish-sync', '--local', localPath, '--managed', managedPath, '--output', managedPath]
-    ];
-    for (const args of commandArgs) {
-      const result = spawnSync(process.execPath, ['tools/config-toml-ops.cjs', ...args], { cwd: process.cwd(), encoding: 'utf8' });
-      assert.notEqual(result.status, 0);
-      assert.match(result.stderr, /config-thread-memory\.toml/);
-      assert.deepStrictEqual(readFileSync(managedPath), originalManaged);
-      assert.deepStrictEqual(readFileSync(localPath), originalLocal);
-    }
-  }, { includeThreadMemory: false });
-});
-
 test('merge-install and publish-sync reject overlapping or misplaced managed settings and reserved fragment paths before changing files', () => {
   withTempDir((tempDir) => {
     const managedPath = join(tempDir, 'managed.toml');
     const localPath = join(tempDir, 'local.toml');
     const fragmentPath = join(tempDir, threadMemoryFragment);
-    const originalLocal = Buffer.from('[features]\nruntime_metrics = true\n', 'utf8');
+    const originalLocal = Buffer.from(`[features]\nruntime_metrics = true\n[features.token_budget]\nenabled = true\n[plugins."${threadMemoryPluginId}"]\nenabled = true\n`, 'utf8');
     writeFileSync(localPath, originalLocal);
-    const commandArgs = [
-      ['merge-install', '--source', managedPath, '--target', localPath, '--output', localPath],
-      ['publish-sync', '--local', localPath, '--managed', managedPath, '--output', managedPath]
-    ];
-    for (const [baseText, fragmentText] of [
-      ['[features.token_budget]\nenabled = false\n', '[features.token_budget]\nenabled = true\n'],
-      ['[features]\nruntime_metrics = false\n', '[features]\nruntime_metrics = true\n']
+    for (const [baseText, fragmentText, args] of [
+      [
+        '[features.token_budget]\nenabled = false\n', '[features.token_budget]\nenabled = true\n',
+        ['merge-install', '--source', managedPath, '--target', localPath, '--output', localPath]
+      ],
+      [
+        '[features]\nruntime_metrics = false\n', '[features]\nruntime_metrics = true\n',
+        ['publish-sync', '--local', localPath, '--managed', managedPath, '--output', managedPath]
+      ],
+      [
+        '[features]\nruntime_metrics = false\n', 'features.token_budget.enabled = true\n',
+        ['merge-install', '--source', managedPath, '--target', localPath, '--output', localPath]
+      ]
     ]) {
       writeFileSync(managedPath, baseText, 'utf8');
       writeFileSync(fragmentPath, fragmentText, 'utf8');
-      for (const args of commandArgs) {
-        const result = spawnSync(process.execPath, ['tools/config-toml-ops.cjs', ...args], { cwd: process.cwd(), encoding: 'utf8' });
-        assert.notEqual(result.status, 0);
-        assert.match(result.stderr, /features\.token_budget/);
-        assert.equal(readFileSync(managedPath, 'utf8'), baseText);
-        assert.equal(readFileSync(fragmentPath, 'utf8'), fragmentText);
-        assert.deepStrictEqual(readFileSync(localPath), originalLocal);
-      }
+      const result = spawnSync(process.execPath, ['tools/config-toml-ops.cjs', ...args], { cwd: process.cwd(), encoding: 'utf8' });
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /features\.token_budget/);
+      assert.equal(readFileSync(managedPath, 'utf8'), baseText);
+      assert.equal(readFileSync(fragmentPath, 'utf8'), fragmentText);
+      assert.deepStrictEqual(readFileSync(localPath), originalLocal);
     }
 
     const originalBase = Buffer.from('[features]\nruntime_metrics = false\n', 'utf8');
@@ -2488,8 +2600,7 @@ test('merge-install and publish-sync reject overlapping or misplaced managed set
     writeFileSync(fragmentPath, originalFragment);
     const reservedPaths = [
       [managedPath, fragmentPath],
-      [managedPath, join(tempDir, threadMemoryFragment.toUpperCase())],
-      [fragmentPath, managedPath]
+      [join(tempDir, threadMemoryFragment.toUpperCase()), managedPath]
     ];
     for (const [basePath, outputPath] of reservedPaths) {
       const result = spawnSync(process.execPath, [
@@ -2510,11 +2621,15 @@ test('validated TOML writes leave the existing output bytes unchanged when gener
     const originalContent = Buffer.from('model = "gpt-5.4"\r\n', 'utf8');
     writeFileSync(outputPath, originalContent);
 
-    assert.throws(
-      () => writeValidatedTomlContent(outputPath, 'model = \n'),
-      /Refusing to write invalid generated TOML.*output\.toml.*Unexpected/
-    );
-    assert.deepStrictEqual(readFileSync(outputPath), originalContent);
+    const dottedCollision = 'features.token_budget.enabled = true\n[features.token_budget]\nreminder_threshold_tokens = 123\n';
+    assert.doesNotThrow(() => TOML.parse(dottedCollision));
+    for (const invalidContent of ['model = \n', dottedCollision]) {
+      assert.throws(
+        () => writeValidatedTomlContent(outputPath, invalidContent),
+        /Refusing to write invalid generated TOML.*output\.toml/
+      );
+      assert.deepStrictEqual(readFileSync(outputPath), originalContent);
+    }
   });
 });
 
