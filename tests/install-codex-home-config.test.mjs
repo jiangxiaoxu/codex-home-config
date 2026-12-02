@@ -577,6 +577,55 @@ test('configuration installation removes rollover entries from an old snapshot a
   });
 });
 
+test('installation requires the target to already enable thread-memory before installing token_budget', { skip: !hasPwsh }, () => {
+  withTempDir((tempDir) => {
+    const { localPath } = createLocalRepository(tempDir);
+    const threadMemoryId = 'thread-memory@jxx-codex-plugins';
+    const otherPluginId = 'local-plugin@local';
+    const tokenBudget = { enabled: true, thresholds: { reminder: 334800 } };
+    writeFileSync(join(localPath, 'managed', 'config.toml'), TOML.stringify({
+      features: { unified_exec: true, token_budget: tokenBudget },
+      plugins: { [threadMemoryId]: { enabled: true } }
+    }), 'utf8');
+    commitAll(localPath, 'Publish managed token budget and thread-memory plugin');
+
+    for (const [name, enabled] of [['enabled', true], ['disabled', false], ['string-value', 'true'], ['missing', undefined]]) {
+      const targetPath = join(tempDir, name);
+      const configPath = join(targetPath, 'config.toml');
+      const plugins = { [otherPluginId]: { enabled: false } };
+      if (enabled !== undefined) {
+        plugins[threadMemoryId] = { enabled };
+      }
+      const originalConfig = TOML.stringify({
+        features: { apps: false, token_budget: { enabled: false, thresholds: { reminder: 12000 } } },
+        plugins
+      });
+      mkdirSync(targetPath);
+      writeFileSync(configPath, originalConfig, 'utf8');
+
+      if (enabled === false) {
+        const preview = runInstaller(localPath, targetPath, ['-DryRun']);
+        assert.equal(preview.status, 0, preview.stdout + preview.stderr);
+        assert.match(preview.stdout, /^-\s*\[features\.token_budget\]/m);
+        assert.match(preview.stdout, /^-\s*\[features\.token_budget\.thresholds\]/m);
+        assert.doesNotMatch(preview.stdout, /^\+\s*\[features\.token_budget/m);
+        assert.equal(readFileSync(configPath, 'utf8'), originalConfig);
+        assert.ok(!existsSync(join(targetPath, 'sync_codex-home-config_backup')));
+      }
+
+      const result = runInstaller(localPath, targetPath);
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      const installed = TOML.parse(readFileSync(configPath, 'utf8'));
+      assert.deepEqual(installed.features, {
+        unified_exec: true,
+        apps: false,
+        ...(enabled === true ? { token_budget: tokenBudget } : {})
+      }, name);
+      assert.deepEqual(installed.plugins[otherPluginId], { enabled: false }, name);
+    }
+  });
+});
+
 test('local repository pull happens before default installation and installs the pulled snapshot', { skip: !hasPwsh }, () => {
   withTempDir((tempDir) => {
     const { localPath, seedPath } = createLocalRepository(tempDir);

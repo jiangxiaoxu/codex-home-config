@@ -202,6 +202,19 @@ test('merge-install preserves a local hook section when the snapshot only manage
   assert.ok(output.includes(localSection), output);
 });
 
+test('merge-install removes target-only token_budget from an inline features table', () => {
+  const sourceConfig = {};
+  const targetText = "features = { token_budget = { enabled = true }, local_feature = 'keep' } # local features\r\n";
+  const expectedText = "features = { local_feature = 'keep' } # local features\r\n";
+  const targetConfig = TOML.parse(targetText);
+  const mergedConfig = buildMergeInstallConfig(sourceConfig, targetConfig);
+
+  assert.deepStrictEqual(targetConfig, TOML.parse(targetText));
+  assert.deepStrictEqual(mergedConfig, TOML.parse(expectedText));
+  const output = buildMergeInstallTomlContent({ sourceConfig, targetConfig, mergedConfig, targetText });
+  assert.equal(output, expectedText);
+});
+
 test('merge-install replaces managed tables, preserves unmanaged keys, and keeps local projects', () => {
   const sourceConfig = {
     model: 'gpt-5.4',

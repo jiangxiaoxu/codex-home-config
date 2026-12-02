@@ -80,6 +80,7 @@ pwsh -NoProfile -File .\install-codex-home-config.ps1 -TargetCodexPath '<path>' 
 安装时, `config.toml` 使用 syntax-preserving merge. `mcp_servers`, `plugins` 和 `marketplaces` 按名称合并, `hooks` 按 snapshot 管理的字段合并. 以下配置有专门的移除规则.
 
 - 始终移除 `model_context_window` 和 `notice.model_migrations`.
+- 仅在目标 `config.toml` 安装前的 `[plugins."thread-memory@jxx-codex-plugins"]` 中设置了 `enabled = true` 时, 才应用快照中的 `[features.token_budget]`. 其他情况下移除目标配置中的整个 `features.token_budget` 及其子项.
 - `managed/config.toml` 缺少顶层 `agents` 时, 删除本地整个 `agents` 配置及其所有子项. 快照定义 `agents` 时, 按快照整表替换, 移除本地独有的子项.
 - 发布同步和安装都移除各自输出中的 `plugins."context-window-rollover-reminder@jxx-codex-plugins"`, 以及 `hooks.state` 下以 `context-window-rollover-reminder@jxx-codex-plugins:` 开头的全部条目. 共享的 `marketplaces.jxx-codex-plugins` 继续按现有规则同步和合并. 清理范围限于输出的 `config.toml`.
 

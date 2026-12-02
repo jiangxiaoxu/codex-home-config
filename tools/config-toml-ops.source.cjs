@@ -830,6 +830,12 @@ function buildMergeInstallConfig (sourceConfig, targetConfig) {
 
   preserveNestedPaths(mergedConfig, targetConfig, installPreservedNestedPaths)
   removeNestedPaths(mergedConfig, installRemovedNestedPaths)
+  const tokenBudgetPath = ['features', 'token_budget']
+  const threadMemoryEnabled = readNestedPath(targetConfig, ['plugins', 'thread-memory@jxx-codex-plugins', 'enabled']) === true
+  if (!threadMemoryEnabled && readNestedPath(mergedConfig, tokenBudgetPath) !== undefined) {
+    mergedConfig.features = { ...mergedConfig.features }
+    removeNestedPath(mergedConfig, tokenBudgetPath)
+  }
   removeRetiredPlugin(mergedConfig)
   return mergedConfig
 }

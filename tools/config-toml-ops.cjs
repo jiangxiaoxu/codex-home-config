@@ -5302,7 +5302,7 @@ function collectPreservedTargetTomlSections(targetText, targetConfig, mergedConf
     const previousNode = nodes[index - 1];
     const nextNode = nodes[lastPreservedIndex + 1];
     const start = previousNode ? findTomlLineEnd(targetText, previousNode.range[1]) : 0;
-    const end = nextNode ? nextNode.range[0] : targetText.length;
+    const end = nextNode ? targetText.lastIndexOf("\n", nextNode.range[0] - 1) + 1 : targetText.length;
     tableContent += targetText.slice(start, end);
   }
   return { nestedKeyValueContent, preferredRoot: preferredRootContent, preservedNodePaths, root: rootContent, tables: tableContent };
@@ -5583,6 +5583,12 @@ function buildMergeInstallConfig(sourceConfig, targetConfig) {
   }
   preserveNestedPaths(mergedConfig, targetConfig, installPreservedNestedPaths);
   removeNestedPaths(mergedConfig, installRemovedNestedPaths);
+  const tokenBudgetPath = ["features", "token_budget"];
+  const threadMemoryEnabled = readNestedPath(targetConfig, ["plugins", "thread-memory@jxx-codex-plugins", "enabled"]) === true;
+  if (!threadMemoryEnabled && readNestedPath(mergedConfig, tokenBudgetPath) !== void 0) {
+    mergedConfig.features = { ...mergedConfig.features };
+    removeNestedPath(mergedConfig, tokenBudgetPath);
+  }
   removeRetiredPlugin(mergedConfig);
   return mergedConfig;
 }
