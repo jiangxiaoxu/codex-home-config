@@ -39,6 +39,7 @@ const hasWindowsPowerShell = windowsPowerShellPath !== null && spawnSync(windows
 const modelsLocalFixture = Buffer.from('\uFEFF{\r\n  "models": []\r\n}\r\n', 'utf8');
 const rolloverPluginId = 'context-window-rollover-reminder@jxx-codex-plugins';
 const rolloverHook = `${rolloverPluginId}:hooks/hooks.json:post_tool_use:0:0`;
+const threadMemoryId = 'thread-memory@jxx-codex-plugins';
 const testToolsPath = mkdtempSync(join(tmpdir(), 'codex-installer-test-tools-'));
 if (process.platform === 'win32') {
   for (const command of ['codex', 'npm']) {
@@ -115,6 +116,7 @@ function run(command, args, cwd) {
 
 function writeSnapshot(rootPath, {
   config = 'model = "base"\n',
+  threadMemoryConfig = '',
   modelsLocal = modelsLocalFixture,
   agents = 'base instructions\n',
   agent = 'base agent\n'
@@ -125,6 +127,7 @@ function writeSnapshot(rootPath, {
   writeFileSync(join(rootPath, 'install-codex-home-config.ps1'), instrumentExecutionPolicy(readFileSync(installerPath, 'utf8')), 'utf8');
   cpSync(configToolPath, join(rootPath, 'tools', 'config-toml-ops.cjs'));
   writeFileSync(join(rootPath, 'managed', 'config.toml'), config, 'utf8');
+  writeFileSync(join(rootPath, 'managed', 'config-thread-memory.toml'), threadMemoryConfig, 'utf8');
   writeFileSync(join(rootPath, 'managed', 'models.local.json'), modelsLocal);
   writeFileSync(join(rootPath, 'managed', 'AGENTS.md'), agents, 'utf8');
   writeFileSync(join(rootPath, 'managed', 'agents', 'reviewer.toml'), agent, 'utf8');
@@ -157,6 +160,7 @@ function createPublishedReleaseArchive(tempDir) {
   const quotePowerShell = (value) => `'${value.replaceAll("'", "''")}'`;
   writeSnapshot(publishedReleaseSnapshotPath, {
     config: 'model = "published-release"\n',
+    threadMemoryConfig: '[features.token_budget]\nenabled = true\n',
     agents: 'published release instructions\n',
     agent: 'published release agent\n'
   });
@@ -580,12 +584,14 @@ test('configuration installation removes rollover entries from an old snapshot a
 test('installation requires the target to already enable thread-memory before installing token_budget', { skip: !hasPwsh }, () => {
   withTempDir((tempDir) => {
     const { localPath } = createLocalRepository(tempDir);
-    const threadMemoryId = 'thread-memory@jxx-codex-plugins';
     const otherPluginId = 'local-plugin@local';
     const tokenBudget = { enabled: true, thresholds: { reminder: 334800 } };
     writeFileSync(join(localPath, 'managed', 'config.toml'), TOML.stringify({
-      features: { unified_exec: true, token_budget: tokenBudget },
+      features: { unified_exec: true },
       plugins: { [threadMemoryId]: { enabled: true } }
+    }), 'utf8');
+    writeFileSync(join(localPath, 'managed', 'config-thread-memory.toml'), TOML.stringify({
+      features: { token_budget: tokenBudget }
     }), 'utf8');
     commitAll(localPath, 'Publish managed token budget and thread-memory plugin');
 
@@ -622,7 +628,41 @@ test('installation requires the target to already enable thread-memory before in
         ...(enabled === true ? { token_budget: tokenBudget } : {})
       }, name);
       assert.deepEqual(installed.plugins[otherPluginId], { enabled: false }, name);
+      assert.ok(!existsSync(join(targetPath, 'config-thread-memory.toml')), name);
     }
+  });
+});
+
+test('installation and sync require the managed thread-memory config fragment to exist', { skip: !hasPwsh }, () => {
+  withTempDir((tempDir) => {
+    const { localPath } = createLocalRepository(tempDir);
+    const targetPath = join(tempDir, 'target');
+    const targetConfigPath = join(targetPath, 'config.toml');
+    const managedConfigPath = join(localPath, 'managed', 'config.toml');
+    const fragmentPath = join(localPath, 'managed', 'config-thread-memory.toml');
+    const originalConfig = 'model = "target-before"\n';
+    const originalManagedConfig = readFileSync(managedConfigPath);
+    mkdirSync(targetPath);
+    writeFileSync(targetConfigPath, originalConfig, 'utf8');
+    rmSync(fragmentPath);
+    commitAll(localPath, 'Publish incomplete snapshot without thread-memory config');
+
+    for (const args of [[], ['-DryRun']]) {
+      const result = runInstaller(localPath, targetPath, args);
+      const output = result.stdout + result.stderr;
+      assert.notEqual(result.status, 0, output);
+      assert.match(output, /config-thread-memory\.toml/);
+      assert.equal(readFileSync(targetConfigPath, 'utf8'), originalConfig);
+      assert.ok(!existsSync(join(targetPath, 'sync_codex-home-config_backup')));
+      assert.ok(!existsSync(join(targetPath, 'AGENTS.md')));
+    }
+
+    const result = runSync(localPath, targetPath, ['-Components', 'Config']);
+    const output = result.stdout + result.stderr;
+    assert.notEqual(result.status, 0, output);
+    assert.match(output, /config-thread-memory\.toml/);
+    assert.deepEqual(readFileSync(managedConfigPath), originalManagedConfig);
+    assert.ok(!existsSync(fragmentPath));
   });
 });
 
@@ -788,11 +828,18 @@ test('UsePublishedRelease ignores a dirty local checkout and installs the mocked
     const archivePath = createPublishedReleaseArchive(tempDir);
     const targetPath = join(tempDir, 'target');
     writeFileSync(join(localPath, 'managed', 'config.toml'), 'model = "local-checkout"\n', 'utf8');
+    mkdirSync(targetPath);
+    writeFileSync(join(targetPath, 'config.toml'), TOML.stringify({
+      plugins: { [threadMemoryId]: { enabled: true } }
+    }), 'utf8');
 
     const result = runInstallerWithPublishedReleaseMock(localPath, targetPath, archivePath);
 
     assert.equal(result.status, 0, [result.stdout, result.stderr].filter(Boolean).join('\n'));
-    assert.match(readFileSync(join(targetPath, 'config.toml'), 'utf8'), /published-release/);
+    const installed = TOML.parse(readFileSync(join(targetPath, 'config.toml'), 'utf8'));
+    assert.equal(installed.model, 'published-release');
+    assert.deepEqual(installed.features.token_budget, { enabled: true });
+    assert.ok(!existsSync(join(targetPath, 'config-thread-memory.toml')));
     assert.equal(readFileSync(join(targetPath, 'AGENTS.md'), 'utf8'), 'published release instructions\n');
     assert.doesNotMatch(readFileSync(join(tempDir, 'github-cli.log'), 'utf8'), /winget |gh auth login /);
     assert.doesNotMatch([result.stdout, result.stderr].join('\n'), /mock-github-secret/);
@@ -813,6 +860,7 @@ test('UsePublishedRelease DryRun uses the mocked published release without modif
 
     assert.equal(result.status, 0, [result.stdout, result.stderr].filter(Boolean).join('\n'));
     assert.match(result.stdout, /\+model = "published-release"/);
+    assert.doesNotMatch(result.stdout, /^\+\s*\[features\.token_budget/m);
     assert.doesNotMatch(result.stdout, /local-checkout|Pulling latest changes for local branch|Using local repository snapshot/);
     assert.deepEqual(readFileSync(join(targetPath, 'config.toml')), originalConfig);
     assert.ok(!existsSync(join(targetPath, 'sync_codex-home-config_backup')));
@@ -1083,6 +1131,53 @@ test('sync removes rollover entries from the managed snapshot and preserves the 
       marketplaces: { 'jxx-codex-plugins': marketplace }
     });
     assert.equal(readFileSync(sourceConfigPath, 'utf8'), originalConfig);
+  });
+});
+
+test('sync updates the thread-memory fragment only when the source enables the plugin and defines token_budget', { skip: !hasPwsh }, () => {
+  withTempDir((tempDir) => {
+    const { localPath } = createLocalRepository(tempDir);
+    const sourcePath = join(tempDir, 'source');
+    const sourceConfigPath = join(sourcePath, 'config.toml');
+    const managedConfigPath = join(localPath, 'managed', 'config.toml');
+    const fragmentPath = join(localPath, 'managed', 'config-thread-memory.toml');
+    const originalFragment = Buffer.from('# existing fragment\r\n[features.token_budget]\r\nenabled = false\r\n', 'utf8');
+    const tokenBudget = { enabled: true, thresholds: { reminder: 334800 } };
+    mkdirSync(sourcePath);
+    writeFileSync(managedConfigPath, TOML.stringify({
+      features: { unified_exec: false }
+    }), 'utf8');
+    writeFileSync(fragmentPath, originalFragment);
+    commitAll(localPath, 'Publish split config snapshot');
+
+    for (const [name, enabled, sourceTokenBudget, unifiedExec] of [
+      ['plugin disabled', false, tokenBudget, true],
+      ['token_budget missing', true, undefined, false],
+      ['plugin enabled with token_budget', true, tokenBudget, true]
+    ]) {
+      const originalConfig = TOML.stringify({
+        features: {
+          unified_exec: unifiedExec,
+          ...(sourceTokenBudget === undefined ? {} : { token_budget: sourceTokenBudget })
+        },
+        plugins: { [threadMemoryId]: { enabled } }
+      });
+      writeFileSync(sourceConfigPath, originalConfig, 'utf8');
+      const result = runSync(localPath, sourcePath, ['-Components', 'Config']);
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      assert.deepEqual(TOML.parse(readFileSync(managedConfigPath, 'utf8')), {
+        features: { unified_exec: unifiedExec }
+      }, name);
+      if (enabled && sourceTokenBudget !== undefined) {
+        assert.deepEqual(TOML.parse(readFileSync(fragmentPath, 'utf8')), {
+          features: { token_budget: tokenBudget }
+        }, name);
+      } else {
+        assert.deepEqual(readFileSync(fragmentPath), originalFragment, name);
+      }
+      assert.equal(readFileSync(sourceConfigPath, 'utf8'), originalConfig, name);
+      commitAll(localPath, `Sync ${name}`);
+    }
   });
 });
 

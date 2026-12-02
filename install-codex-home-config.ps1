@@ -1281,6 +1281,10 @@ function Test-SnapshotInfo {
         $missingItems.Add('config.toml')
     }
 
+    if ($componentSelection.Config -and -not (Test-Path -LiteralPath (Join-Path $SnapshotInfo.RootPath 'config-thread-memory.toml') -PathType Leaf)) {
+        $missingItems.Add('config-thread-memory.toml')
+    }
+
     if ($componentSelection.AgentFile -and -not (Test-Path -LiteralPath $SnapshotInfo.AgentsPath -PathType Leaf)) {
         $missingItems.Add('AGENTS.md')
     }

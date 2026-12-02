@@ -46,35 +46,6 @@ Explicit user instructions, applicable `AGENTS.md` or skill instructions, and ag
   enabled = true
   model_async_compact_threshold_percent = 65
 
-  [features.token_budget]
-  enabled = true
-  use_history_notes_extension = false
-  reminder_threshold_tokens = 334_800
-  reminder_message_template = """
-<context_window_reminder>
-{n_remaining} tokens remain in the base context budget.
-
-Seek the next natural, resumable stopping point in the current work. A completed step or safe intermediate state is enough, including the current state if already suitable. Continue only as needed to reach that point. Do not start the next step or wait for the whole task to finish. Do not wait for commands and agents that can safely carry over to the new window.
-
-While still seeking a stopping point, recheck with get_context_remaining after substantial work or a large tool result, before doing more work. If the reminder or get_context_remaining reports 184,800 tokens or fewer remaining, stop ordinary work immediately and save the checkpoint.
-
-At the stopping point or deadline, follow the $thread-memory checkpoint workflow. Check the main note and relevant topic notes, save what changed, and reuse notes that are already current. Then immediately call new_context and resume the task or give its final answer in the new window.
-</context_window_reminder>
-"""
-  guidance_message = """
-For tasks that may span context windows, use $thread-memory to maintain a checkpoint across the main note and relevant topic notes. Keep the active goal, constraints, decisions, progress, pending work and next steps in the main note. Keep durable subject-specific details in topic notes. When an exchange may need to be looked up later, note a distinctive phrase or keywords from it, the approximate time if known, and the source thread if different.
-
-Take incremental notes as you work. Update the affected notes as work progresses and replace stale details. You can also use get_context_remaining to find the remaining token budget for better planning. Once the token budget is exhausted, you will lose direct access to the current window and continue in a fresh context window. Use $thread-memory to recover missing context.
-
-If Previous context window id is present in <context_window>, it means a context reset occurred and this is a new window. After a reset, follow the $thread-memory recovery workflow before resuming. Base your next step on the current state of the work and any changes to the task.
-"""
-  auto_compact_fallback_buffer_tokens = 16_384
-  auto_compact_fallback_prompt = """
-<thread_memory_fallback>
-The normal context budget is exhausted. Do not continue the task or give a final answer in this window. The next window will not automatically include this conversation. Use $thread-memory to save the checkpoint. Keep the main note concise and save known changes to relevant topic notes. Reuse notes that are already current. Include available rollout refs or distinctive search phrases and relevant IDs for active user requests, important actions and tool calls. Do not search the rollout for new references. Then immediately call new_context. Use only the tools needed to access the skill, read or save the necessary notes, and switch windows. Resume the task in the new window.
-</thread_memory_fallback>
-"""
-
 [tui]
 status_line = [
   "model-with-reasoning",
