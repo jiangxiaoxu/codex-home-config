@@ -99,7 +99,7 @@
       "include_apps_usage_instructions": false,
       "default_reasoning_summary": "none",
       "support_verbosity": true,
-      "default_verbosity": "medium",
+      "default_verbosity": "low",
       "apply_patch_tool_type": "freeform",
       "web_search_tool_type": "text_and_image",
       "truncation_policy": {
