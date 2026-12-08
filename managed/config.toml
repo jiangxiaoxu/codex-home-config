@@ -16,6 +16,7 @@ recommended_plugins = false
 powershell_shell_version = true
 app_server_websocket_compression = true
 image_resize_notice = true
+apply_patch_streaming_events = true
 
   [features.multi_agent_v2]
   usage_hint_text = """
