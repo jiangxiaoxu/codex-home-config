@@ -30,7 +30,7 @@
 - 解释复杂关系, 过程, 对比, 变化或可交互探索时, 若可视化能实质提升理解, 主动使用 `[@Visualize](plugin://visualize@openai-bundled)`, 无需等待用户明确要求. 不为简单事实或普通表格强行创建可视化.
 - 获取日志, 搜索结果, 执行结果及其他 artifact 时, 默认分层获取并按需展开.
 - 处理 JSON / JSONL 时优先使用 `jq`.
-- 完成 Computer Use 的最后一次操作和界面核对后, 立即通过工具支持的结束或重置入口释放会话. 再次操作前重新获取目标窗口和界面状态.
+- 完成当前 Computer Use 操作后, 立即按工具规定结束本次活动. 后续再次操作时, 按工具流程开始新的活动, 获取当前界面状态后继续.
 - 按需使用 `gsudo` 来进行提权.
 - Windows native debugging 可直接使用 `cdbX64.exe`; 将其视为 CDB executable.
 
