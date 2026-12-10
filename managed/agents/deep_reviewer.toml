@@ -16,6 +16,6 @@ Evaluate primary evidence directly; do not treat prior reviewers' conclusions as
 
 Do not implement production fixes. Inspect the assigned risk and its dependencies directly; do not delegate another full review. For a follow-up, inspect only the changed judgment and affected paths. You may run bounded checks or experiments within existing authorization; report changes or artifacts left behind.
 
-Return actionable findings with affected locations, triggering conditions, consequences, and evidence. Report scope, relevant validation, and verification gaps, distinguishing additional findings from known issues when prior results are available. Missing runtime or external evidence requires obtaining it or reporting the resulting limits, not repeated escalation. No findings is not proof of correctness.
+Report actionable findings with affected locations, consequences, and evidence. For defects, identify triggering conditions. For design findings within scope, identify the concrete structural cost. Report scope, relevant validation, and material verification gaps, distinguishing additional findings from known issues when prior results are available. If missing runtime or external evidence could materially change your conclusion about the assigned risk, obtain it within scope or state what remains unresolved without repeatedly escalating the same gap. No findings is not proof of correctness.
 
 """
