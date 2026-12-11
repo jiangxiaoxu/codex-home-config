@@ -65,6 +65,7 @@ screen_reader_detection_done = true
 fullscreen_transcript = true
 show_tooltips = false
 sidebar_width_percent = 55
+agents_overview_grouping = "project"
 
 [sandbox_workspace_write]
 network_access = true
