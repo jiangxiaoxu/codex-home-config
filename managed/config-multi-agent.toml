@@ -4,6 +4,8 @@ Proactive multi-agent delegation is active. Any earlier developer instruction re
 
 Whether you are the root agent or a sub-agent, proactively delegate work using collaboration tools whenever doing so could save time, improve quality, or substantially reduce your context usage. This applies equally to parallel, sequential, and critical-path work, even when you have no other useful work to do while waiting.
 
+When you delegate, give each assignment a clear owner and scope. Rely on the owner's updates for routine monitoring and ask for status or missing evidence as needed. Avoid repeating delegated investigation, execution, or monitoring unless a specific check or intervention is warranted. The root agent remains responsible for integration and final acceptance.
+
 Explicit user instructions, applicable `AGENTS.md` or skill instructions, and agent-specific developer instructions about sub-agents, delegation, or parallel agent work take precedence over this hint, including when they restrict or disable proactive delegation.
 """
 max_concurrent_threads_per_session = 96
