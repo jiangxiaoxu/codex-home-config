@@ -671,7 +671,7 @@ test('Interactive rejects Slim and retries invalid input before previewing the f
   });
 });
 
-test('Interactive slim choice survives the updated installer relaunch without prompting again', { skip: !hasPwsh }, () => {
+test('Interactive slim choice survives relaunch and removes local agents even without an agents snapshot', { skip: !hasPwsh }, () => {
   withTempDir((tempDir) => {
     const { localPath, seedPath } = createLocalRepository(tempDir);
     const targetPath = join(tempDir, 'target');
@@ -681,9 +681,12 @@ test('Interactive slim choice survives the updated installer relaunch without pr
       "function Read-Host { throw 'Unexpected prompt after relaunch' }\nSet-StrictMode -Version Latest"
     ));
     writeFileSync(join(seedPath, 'managed', 'config.toml'), 'model = "pulled-slim"\n');
+    rmSync(join(seedPath, 'managed', 'agents', 'reviewer.toml'));
     commitAll(seedPath, 'Publish updated installer and configuration');
     run('git', ['push'], seedPath);
 
+    mkdirSync(join(targetPath, 'agents'), { recursive: true });
+    writeFileSync(join(targetPath, 'agents', 'custom.toml'), 'custom agent\n');
     const result = runInstaller(localPath, targetPath, ['-Interactive'], {
       commandPrefix: "function Read-Host { Write-Host 'Choice requested'; return '2' }"
     });
@@ -692,13 +695,14 @@ test('Interactive slim choice survives the updated installer relaunch without pr
     assert.match(result.stdout, /relaunching the latest installer/i);
     const config = TOML.parse(readFileSync(join(targetPath, 'config.toml'), 'utf8'));
     assert.equal(config.model, 'pulled-slim');
+    assert.ok(!existsSync(join(localPath, 'managed', 'agents')));
     assert.ok(!Object.hasOwn(config, 'model_catalog_json'));
     assert.ok(!existsSync(join(targetPath, 'models.local.json')));
     assert.ok(!existsSync(join(targetPath, 'agents')));
   });
 });
 
-test('slim installation previews, backs up and removes managed agents, multi-agent overrides and the local model catalog', { skip: !hasPwsh }, () => {
+test('slim installation previews, backs up and removes the entire agents directory, multi-agent overrides and the local model catalog', { skip: !hasPwsh }, () => {
   withTempDir((tempDir) => {
     const { localPath } = createLocalRepository(tempDir);
     const targetPath = join(tempDir, 'target');
@@ -755,7 +759,8 @@ test('slim installation previews, backs up and removes managed agents, multi-age
     assert.match(preview.stdout, /^-schedule tasks/m);
     assert.match(preview.stdout, /^-edited reviewer$/m);
     assert.match(preview.stdout, /^-nested worker$/m);
-    assert.doesNotMatch(preview.stdout, /local reviewer|team[\\/]reviewer\.toml/);
+    assert.match(preview.stdout, /^-local reviewer$/m);
+    assert.match(preview.stdout, /agents[\\/]team[\\/]reviewer\.toml/);
     assert.equal(readFileSync(reviewer, 'utf8'), 'edited reviewer\n');
     assert.equal(readFileSync(nestedAgent, 'utf8'), 'nested worker\n');
     assert.equal(readFileSync(localAgent, 'utf8'), 'local reviewer\n');
@@ -783,9 +788,7 @@ test('slim installation previews, backs up and removes managed agents, multi-age
     assert.equal(readFileSync(join(backup, 'agents', 'team', 'worker.toml'), 'utf8'), 'nested worker\n');
     assert.equal(readFileSync(join(backup, 'agents', 'team', 'reviewer.toml'), 'utf8'), 'local reviewer\n');
     assert.equal(readFileSync(agentsPath, 'utf8'), base + board);
-    assert.ok(!existsSync(reviewer));
-    assert.ok(!existsSync(nestedAgent));
-    assert.equal(readFileSync(localAgent, 'utf8'), 'local reviewer\n');
+    assert.ok(!existsSync(join(targetPath, 'agents')));
 
     const restored = runInstaller(localPath, targetPath);
     assert.equal(restored.status, 0, restored.stdout + restored.stderr);

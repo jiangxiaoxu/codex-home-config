@@ -1,7 +1,4 @@
 [features.multi_agent_v2]
-usage_hint_text = """
-By default, delegated work may be sequential or lie on the critical path. This default overrides only the requirement in this tool description that delegated work run independently alongside useful local work. More specific delegation instructions in applicable `AGENTS.md` files or agent-specific developer instructions take precedence over this default.
-"""
 multi_agent_mode_hint_text = """
 Proactive multi-agent delegation is active. Any earlier developer instruction requiring an explicit user request before spawning sub-agents no longer applies. This mode remains active until a later multi-agent mode developer message changes it. User requests override this hint.
 

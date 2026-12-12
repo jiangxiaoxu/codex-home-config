@@ -29,7 +29,7 @@
 * Do not treat the repository root `AGENTS.md` as the file to install into `.codex`.
 * Installable content lives under `managed/config.toml`, `managed/config-thread-memory.toml`, `managed/config-multi-agent.toml`, `managed/models.local.json`, `managed/AGENTS.md`, `managed/AGENTS-multi-agent.md`, `managed/agents/`, and `managed/skills/jiangxiaoxu/` when present.
 * Backups created by `install-codex-home-config.ps1` are stored under `<TargetCodexPath>\sync_codex-home-config_backup\`.
-* Full installation replaces `agents/`. Slim installation copies no agents and removes only target files matching relative paths in `managed/agents/`.
+* Full installation replaces `agents/`. Slim installation removes the entire target `agents/` directory after backup and requires no agent snapshot.
 * The sync script is also allowed to assume `pwsh` 7+ after its bootstrap re-launch check.
 * `models.local.json` is an optional snapshot file and is independent of `config.toml`; sync and installation copy it unchanged without CRLF processing.
 * Keep the scheduling section and explicit `[features.multi_agent_v2]` table in the required `AGENTS-multi-agent.md` and `config-multi-agent.toml` fragments. Sync preserves each fragment when the source lacks its section or explicit table. Install both by default. Slim installation removes both overrides and `model_catalog_json`, backs up and deletes the target `models.local.json` regardless of snapshot availability, and leaves other files referenced by the setting intact.

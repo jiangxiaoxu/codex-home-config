@@ -1310,7 +1310,7 @@ function Test-SnapshotInfo {
         }
     }
 
-    if ($componentSelection.AgentFolder -and -not (Test-Path -LiteralPath $SnapshotInfo.AgentDirectoryPath -PathType Container)) {
+    if ($componentSelection.AgentFolder -and -not $Slim -and -not (Test-Path -LiteralPath $SnapshotInfo.AgentDirectoryPath -PathType Container)) {
         $missingItems.Add('agents')
     }
 
@@ -1450,20 +1450,13 @@ function Install-Snapshot {
             throw "Expected directory path but found a file: $targetAgentDirectoryPath"
         }
 
-        if ($Slim) {
-            foreach ($agent in Get-ChildItem -LiteralPath $SnapshotInfo.AgentDirectoryPath -File -Recurse -Force) {
-                $relativePath = [IO.Path]::GetRelativePath($SnapshotInfo.AgentDirectoryPath, $agent.FullName)
-                $targetAgent = Join-Path $targetAgentDirectoryPath $relativePath
-                if (Test-Path -LiteralPath $targetAgent -PathType Leaf) {
-                    [IO.File]::Delete($targetAgent)
-                    $removedPaths += "agents/$relativePath"
-                }
+        if (Test-Path -LiteralPath $targetAgentDirectoryPath -PathType Container) {
+            Remove-Item -LiteralPath $targetAgentDirectoryPath -Recurse -Force
+            if ($Slim) {
+                $removedPaths += 'agents/'
             }
         }
-        else {
-            if (Test-Path -LiteralPath $targetAgentDirectoryPath -PathType Container) {
-                Remove-Item -LiteralPath $targetAgentDirectoryPath -Recurse -Force
-            }
+        if (-not $Slim) {
             Copy-Item -LiteralPath $SnapshotInfo.AgentDirectoryPath -Destination $TargetCodexPath -Recurse -Force
             ConvertTo-LfLineEnding -Path $targetAgentDirectoryPath
             $installedPaths += 'agents/'
@@ -1970,7 +1963,7 @@ function Invoke-UpdateAction {
 try {
     if ($Interactive) {
         Write-Host '1. 完整版 - 替换 agents/ 目录, 安装子代理调度和本地模型目录覆盖'
-        Write-Host '2. 精简版 - 移除 agents/ 中的同名文件, 子代理调度覆盖, model_catalog_json 和 models.local.json'
+        Write-Host '2. 精简版 - 删除整个 agents/ 目录 (含自定义代理), 移除子代理调度覆盖, model_catalog_json 和 models.local.json'
         do {
             $choice = Read-Host '请选择安装版本 (1/2, 直接回车取消)'
             if ([string]::IsNullOrWhiteSpace($choice)) {
