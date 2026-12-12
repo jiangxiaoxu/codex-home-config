@@ -9,6 +9,7 @@
 | 代理角色 | 提供执行, 探索, 等待, 审查和深审 5 种角色配置 | 不使用仓库的角色配置 |
 | 本地代理文件 | 只保留仓库版本 | 只删除与仓库相对路径相同的文件 |
 | 模型列表 | 使用仓库的 `models.local.json` | 删除 `models.local.json`, 由 Codex 管理 |
+| 上下文窗口 | 删除 `model_context_window` | 保留本地设置, 未设置时不添加 |
 
 ## 在线安装
 
@@ -33,6 +34,14 @@ pwsh -NoProfile -Command "& ([scriptblock]::Create((Invoke-RestMethod 'https://r
 ```powershell
 pwsh -NoProfile -Command "& ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/jiangxiaoxu/codex-home-config/release/install-codex-home-config.ps1'))) -Slim"
 ```
+
+**精简版可选设置** | 如果模型支持 500K 上下文, 可在 `$HOME/.codex/config.toml` 的第一个表头 (如 `[features]`) 之前添加或修改这一行.
+
+```toml
+model_context_window = 500_000
+```
+
+500K 表示 500,000 个 token. 不确定模型上限时可省略这一行. 两个版本都会删除自动压缩阈值 `model_auto_compact_token_limit`.
 
 首次在线安装会尝试用 `winget` 安装缺失的 `gh`. 提示登录时, 复制终端中的一次性代码, 按回车打开浏览器并授权. 若浏览器未打开, 请访问 [GitHub 设备登录页](https://github.com/login/device).
 
@@ -157,7 +166,7 @@ pwsh -NoProfile -File .\install-codex-home-config.ps1 -UsePublishedRelease -Inte
 
 发布同步会将 `## 子代理调度` 和显式的 `[features.multi_agent_v2]` 分别存入 `managed/AGENTS-multi-agent.md` 和 `managed/config-multi-agent.toml`. 本机缺少对应内容时保留已有片段. 两份片段必须存在, 允许为空, 安装时合并到对应文件.
 
-`models.local.json` 原样同步, 不转换换行符. 源文件缺失时保留仓库快照.
+`models.local.json` 整个文件原样同步, 不受 TOML 排除规则影响. 源文件缺失时保留仓库快照.
 
 配置 snapshot 由三个必需的 TOML 文件组成. `managed/config.toml` 存放基础配置, `managed/config-multi-agent.toml` 存放上述子代理覆盖, `managed/config-thread-memory.toml` 仅存放显式的 `[features.token_budget]` table 及其子项. 片段允许为空, 表示不安装该配置. 安装器根据目标安装前的配置决定是否组合该片段, 并在目标目录生成单个 `config.toml`.
 
@@ -167,7 +176,7 @@ pwsh -NoProfile -File .\install-codex-home-config.ps1 -UsePublishedRelease -Inte
 
 安装时, `config.toml` 使用 syntax-preserving merge. 输入和生成的 TOML 均通过严格的语法校验, 写入前还会验证生成内容的语义. `mcp_servers`, `plugins` 和 `marketplaces` 按名称合并, `hooks` 按 snapshot 管理的字段合并. 以下配置有专门的移除规则.
 
-- 始终移除 `model_context_window` 和 `notice.model_migrations`.
+- 两个版本都移除 `model_auto_compact_token_limit` 和 `notice.model_migrations`. 完整版还会移除 `model_context_window`, 精简版保留其本地原值.
 - 仅在目标 `config.toml` 安装前的 `[plugins."thread-memory@jxx-codex-plugins"]` 中的 `enabled` 为布尔值 `true` 时, 才应用 `managed/config-thread-memory.toml` 中的显式 `[features.token_budget]` table. 目标中已有的旧式 dotted key/inline table 等定义会被清理, 满足安装条件时以显式 table 替换. 插件未启用或片段为空时, 移除目标配置中的整个 `features.token_budget` 及其子项. 基础快照缺少 `[features]` 时, 保留目标的其他 feature.
 - `managed/config.toml` 缺少顶层 `agents` 时, 删除本地整个 `agents` 配置及其所有子项. 快照定义 `agents` 时, 按快照整表替换, 移除本地独有的子项.
 - 发布同步和安装都移除各自输出中的 `plugins."context-window-rollover-reminder@jxx-codex-plugins"`, 以及 `hooks.state` 下以 `context-window-rollover-reminder@jxx-codex-plugins:` 开头的全部条目. 共享的 `marketplaces.jxx-codex-plugins` 继续按现有规则同步和合并. 清理范围限于输出的 `config.toml`.
@@ -176,11 +185,13 @@ pwsh -NoProfile -File .\install-codex-home-config.ps1 -UsePublishedRelease -Inte
 
 安装时在 TOML 对象层组合配置, `multi_agent_v2` 在其他 feature 子表之前, `token_budget` 追加为 `features` 的末项. 安装生成的 managed 更新片段遵循组合后的顺序; 与目标 dotted key 的隐式 table 定义冲突时, 在原作用域生成需要更新的字段. publish-sync 分别保留三个 TOML snapshot 文件中已有字段的顺序, 包括嵌套表和 allowlisted MCP child; 允许同步的新增字段按本地顺序追加, 字段值和数组元素顺序以本地配置为准. 顶层条目和 MCP child 仍受现有 allowlist 限制. 未管理的目标顶层条目/表块保留原文中的相对位置.
 
+例如, 本机独有的 `mcp_servers.local_mcp` 不会上传, 安装时仍会保留. 仓库快照不包含 `apps` 时, 安装也会保留本机的 `apps`.
+
 以下配置不会同步到 GitHub.
 
 | 类型 | 配置 |
 | --- | --- |
-| 顶层配置 | `projects`, `model`, `model_context_window`, `model_reasoning_effort`, `model_catalog_json`, `service_tier`, `plan_mode_reasoning_effort`, `apps` |
+| 顶层配置 | `projects`, `model`, `model_context_window`, `model_auto_compact_token_limit`, `model_reasoning_effort`, `model_catalog_json`, `service_tier`, `plan_mode_reasoning_effort`, `apps` |
 | 嵌套配置 | `notice.model_migrations`, `sandbox_workspace_write.writable_roots` |
 | 本地专属配置 | `features.workspace_dependencies`, `features.apps`, `tui.model_availability_nux` |
 

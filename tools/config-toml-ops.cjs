@@ -4932,6 +4932,7 @@ var configTomlPolicy = {
       "projects",
       "model",
       "model_context_window",
+      "model_auto_compact_token_limit",
       "model_reasoning_effort",
       "model_catalog_json",
       "service_tier",
@@ -4958,6 +4959,7 @@ var configTomlPolicy = {
       targetOnlyAction: "preserve"
     },
     preservedTopLevelKeys: [
+      "model_context_window",
       "service_tier",
       "plan_mode_reasoning_effort"
     ],
@@ -4968,7 +4970,7 @@ var configTomlPolicy = {
       ["sandbox_workspace_write", "writable_roots"]
     ],
     removedTopLevelKeys: [
-      "model_context_window"
+      "model_auto_compact_token_limit"
     ],
     removedTargetOnlyTopLevelKeys: [
       "agents"
@@ -5642,7 +5644,7 @@ function mergeManagedFields(sourceValue, targetValue) {
   }
   return mergedValue;
 }
-function buildMergeInstallConfig(sourceConfig, targetConfig) {
+function buildMergeInstallConfig(sourceConfig, targetConfig, { slim = false } = {}) {
   const mergedConfig = {};
   for (const key of Object.keys(sourceConfig)) {
     if (installPreservedTopLevelTables.has(key) || installRemovedTopLevelKeys.has(key) || installPreservedTopLevelKeys.has(key)) {
@@ -5676,6 +5678,8 @@ function buildMergeInstallConfig(sourceConfig, targetConfig) {
       setTomlProperty(mergedConfig, tableName, targetConfig[tableName]);
     }
   }
+  if (slim) delete mergedConfig.model_catalog_json;
+  else delete mergedConfig.model_context_window;
   preserveNestedPaths(mergedConfig, targetConfig, installPreservedNestedPaths);
   removeNestedPaths(mergedConfig, installRemovedNestedPaths);
   for (const { path } of featureFragments) {
@@ -5894,8 +5898,7 @@ function mergeInstallConfig({ sourcePath, targetPath, outputPath, modelCatalogJs
   if (typeof modelCatalogJson !== "undefined") {
     sourceConfig.model_catalog_json = modelCatalogJson;
   }
-  const mergedConfig = buildMergeInstallConfig(sourceConfig, targetSnapshot.config);
-  if (slim) delete mergedConfig.model_catalog_json;
+  const mergedConfig = buildMergeInstallConfig(sourceConfig, targetSnapshot.config, { slim });
   writeMergeInstallTomlFile({ outputPath, sourceConfig, mergedConfig, targetSnapshot, legacyPaths, standalonePaths });
 }
 function publishSyncConfig({ localPath, managedPath, outputPath }) {

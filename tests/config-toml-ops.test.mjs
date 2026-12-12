@@ -604,6 +604,17 @@ test('merge-install always removes notice.model_migrations from the installed re
   );
 });
 
+test('only slim installations keep a local context window, never a snapshot limit', () => {
+  const snapshot = { model_context_window: 128_000, model_auto_compact_token_limit: 100_000 };
+  const local = { model_context_window: 500_000, model_auto_compact_token_limit: 400_000 };
+  for (const slim of [false, true]) {
+    assert.deepStrictEqual(buildMergeInstallConfig(snapshot, {}, { slim }), {});
+    assert.deepStrictEqual(buildMergeInstallConfig(snapshot, local, { slim }),
+      slim ? { model_context_window: 500_000 } : {});
+  }
+  assert.deepStrictEqual(buildPublishedSyncConfig(local, snapshot), {});
+});
+
 test('merge-install replaces the complete agents table and removes model_context_window', () => {
   const sourceConfig = {
     model_context_window: 200000,
@@ -2208,25 +2219,19 @@ test('managed config.toml contains no sync-excluded configuration', () => {
   }
 });
 
+test('README shows an optional 500K top-level context window for slim installations', () => {
+  const readme = readFileSync(join(process.cwd(), 'README.md'), 'utf8');
+  const example = readme.match(/\*\*精简版可选设置\*\*[^\n]*\n\n```toml\n([\s\S]*?)\n```/);
+  assert.ok(example);
+  assert.deepStrictEqual(TOML.parse(example[1]), { model_context_window: 500_000 });
+});
+
 test('README config.toml 同步策略完整记录用户可见的同步排除规则', () => {
   const readme = readFileSync(join(process.cwd(), 'README.md'), 'utf8');
-  const sectionMatch = readme.match(/## config\.toml 同步策略\n([\s\S]*?)(?=\n## |$)/);
+  const sectionMatch = readme.match(/<summary>发布同步和 config\.toml 合并规则<\/summary>([\s\S]*?)<\/details>/);
   assert.notEqual(sectionMatch, null, 'README 必须包含集中的 config.toml 同步策略章节');
   const policySection = sectionMatch[1];
-  const exampleMatch = policySection.match(/```toml\n([\s\S]*?)\n```/);
-  assert.notEqual(exampleMatch, null, 'README 同步策略必须包含 TOML 示例');
-  const exampleConfig = TOML.parse(exampleMatch[1]);
   const pathNames = (paths) => paths.map((pathSegments) => pathSegments.join('.'));
-  const exampleHasPath = (pathSegments) => {
-    let value = exampleConfig;
-    for (const pathSegment of pathSegments) {
-      if (value === null || typeof value !== 'object' || !Object.hasOwn(value, pathSegment)) {
-        return false;
-      }
-      value = value[pathSegment];
-    }
-    return true;
-  };
   const policyRows = new Map(
     [...policySection.matchAll(/^\| ([^|]+) \| ([^|]+) \|$/gm)]
       .map((match) => [match[1].trim(), match[2].trim()])
@@ -2276,19 +2281,12 @@ test('README config.toml 同步策略完整记录用户可见的同步排除规�
     assert.ok(policySection.includes(`\`${policyName}\``), `安装行为说明必须记录 ${policyName}`);
   }
 
-  assert.match(policySection, /`apps` 整张 table 不会上传/);
-  assert.match(policySection, /`local_mcp` 不会上传/);
-  assert.match(policySection, /snapshot 不包含 `apps`[^\n]*本机 `apps` 会完整保留/);
+  assert.match(policySection, /`apps` 整张 table 都不会上传/);
+  assert.match(policySection, /`mcp_servers\.local_mcp` 不会上传/);
+  assert.match(policySection, /不包含 `apps`[^\n]*保留本机的 `apps`/);
   assert.match(policySection, /`mcp_servers`[\s\S]*按名称合并/);
 
-  for (const pathSegments of [
-    ...configTomlPolicy.sync.excludedTopLevelKeys.map((key) => [key]),
-    ...configTomlPolicy.sync.excludedNestedPaths
-  ]) {
-    assert.ok(exampleHasPath(pathSegments), `TOML 示例必须包含 ${pathSegments.join('.')}`);
-  }
-
-  assert.match(readme, /文件会完整复制, 不应用下面的同步排除规则/);
+  assert.match(policySection, /`models\.local\.json` 整个文件原样同步, 不受 TOML 排除规则影响/);
   assert.match(policySection, /备份会原样保留上述配置/);
 });
 

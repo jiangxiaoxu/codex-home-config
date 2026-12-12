@@ -242,7 +242,7 @@ function Assert-GitHubAuthentication {
                 throw '未找到 GitHub CLI (gh), 当前环境无法使用 winget 自动安装. 请从 https://cli.github.com/ 安装, 重新打开终端后再次运行原命令, 安装器会引导登录.'
             }
 
-            Write-StageMessage '未找到 GitHub CLI (gh), 正在通过 winget 安装. 如果出现 Windows 管理员授权窗口, 请确认后等待安装完成.'
+            Write-StageMessage "未找到 GitHub CLI (gh), 正在通过 winget 安装. 如果出现 Windows 管理员授权窗口, 请确认后等待安装完成."
             & $winget.Source install --id GitHub.cli --exact --source winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity | Out-Host
             $installExitCode = $LASTEXITCODE
             if ($installExitCode -ne 0) {

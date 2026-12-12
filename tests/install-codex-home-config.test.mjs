@@ -728,7 +728,10 @@ test('slim installation previews, backs up and removes managed agents, multi-age
     assert.equal(fresh.status, 0, fresh.stdout + fresh.stderr);
     assert.ok(!existsSync(join(freshPath, 'agents')));
     assert.ok(!existsSync(join(freshPath, 'models.local.json')));
-    assert.ok(!Object.hasOwn(TOML.parse(readFileSync(join(freshPath, 'config.toml'), 'utf8')), 'model_catalog_json'));
+    const freshConfig = TOML.parse(readFileSync(join(freshPath, 'config.toml'), 'utf8'));
+    assert.ok(!Object.hasOwn(freshConfig, 'model_catalog_json'));
+    assert.ok(!Object.hasOwn(freshConfig, 'model_context_window'));
+    assert.ok(!Object.hasOwn(freshConfig, 'model_auto_compact_token_limit'));
     assert.equal(readFileSync(join(freshPath, 'AGENTS.md'), 'utf8'), base + board);
 
     const full = runInstaller(localPath, targetPath);
@@ -1296,7 +1299,7 @@ test('DryRun reports when the target already matches the managed snapshot', { sk
   });
 });
 
-test('sync removes rollover entries from the managed snapshot and preserves the source file', { skip: !hasPwsh }, () => {
+test('sync removes rollover entries and local model limits from the snapshot and preserves the source file', { skip: !hasPwsh }, () => {
   withTempDir((tempDir) => {
     const { localPath } = createLocalRepository(tempDir);
     const sourcePath = join(tempDir, 'source');
@@ -1304,6 +1307,8 @@ test('sync removes rollover entries from the managed snapshot and preserves the 
     const managedConfigPath = join(localPath, 'managed', 'config.toml');
     const marketplace = { source_type: 'git', source: 'https://github.com/jiangxiaoxu/jxx-codex-plugins.git' };
     const originalConfig = TOML.stringify({
+      model_context_window: 500_000,
+      model_auto_compact_token_limit: 400_000,
       marketplaces: { 'jxx-codex-plugins': marketplace },
       plugins: { [rolloverPluginId]: { enabled: true } },
       hooks: { state: { [rolloverHook]: { enabled: false, trusted_hash: 'old-rollover' } } }
@@ -1675,16 +1680,43 @@ test('installation preserves an existing backup from the same second', { skip: !
 });
 
 
-test('DryRun shows removal of retired config keys', { skip: !hasPwsh }, () => {
+test('DryRun and installation remove the auto-compact limit and preserve the local context window only in slim mode', { skip: !hasPwsh }, () => {
   withTempDir((tempDir) => {
     const { localPath } = createLocalRepository(tempDir);
-    const targetPath = join(tempDir, 'target');
-    mkdirSync(targetPath);
-    writeFileSync(join(targetPath, 'config.toml'), 'model = "base"\nmodel_context_window = 128000\n[notice.model_migrations]\nold = "new"\n');
-    const result = runInstaller(localPath, targetPath, ['-DryRun']);
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    assert.match(result.stdout, /-model_context_window = 128000/);
-    assert.match(result.stdout, /-old = "new"/);
-    assert.match(readFileSync(join(targetPath, 'config.toml'), 'utf8'), /model_context_window/);
+    const contextLine = '"model_context_window"  = 500_000 # local window';
+    const original = [
+      'model = "base"',
+      contextLine,
+      'model_auto_compact_token_limit = 400_000',
+      '[notice.model_migrations]',
+      'old = "new"',
+      ''
+    ].join('\n');
+    for (const slim of [false, true]) {
+      const args = slim ? ['-Slim'] : [];
+      const targetPath = join(tempDir, slim ? 'slim' : 'full');
+      const configPath = join(targetPath, 'config.toml');
+      mkdirSync(targetPath);
+      writeFileSync(configPath, original);
+
+      const preview = runInstaller(localPath, targetPath, ['-DryRun', ...args]);
+      assert.equal(preview.status, 0, preview.stdout + preview.stderr);
+      assert.match(preview.stdout, /^-model_auto_compact_token_limit = 400_000$/m);
+      assert.match(preview.stdout, /-old = "new"/);
+      if (slim) {
+        assert.doesNotMatch(preview.stdout, /^[+-].*model_context_window/m);
+      } else {
+        assert.ok(preview.stdout.includes('-' + contextLine));
+      }
+      assert.equal(readFileSync(configPath, 'utf8'), original);
+
+      const result = runInstaller(localPath, targetPath, args);
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      const installed = readFileSync(configPath, 'utf8');
+      const config = TOML.parse(installed);
+      assert.ok(!Object.hasOwn(config, 'model_auto_compact_token_limit'));
+      assert.equal(config.model_context_window, slim ? 500_000 : undefined);
+      assert.equal(installed.split(/\r?\n/).includes(contextLine), slim);
+    }
   });
 });
