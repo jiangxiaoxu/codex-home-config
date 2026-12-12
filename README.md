@@ -1,5 +1,17 @@
 # codex-home-config
 
+## 选哪个版本?
+
+| 对比项 | 完整版 (默认) | 精简版 (`-Slim`) |
+|---|---|---|
+| 子代理调度 | 鼓励并行分工, 区分常规审查和深度审查 | 沿用 Codex 默认调度, 不禁用子代理 |
+| 并发和等待 | 每个会话最多 96 个并发线程, 默认等待 5 分钟 | 沿用 Codex 默认值 |
+| 代理角色 | 提供执行, 探索, 等待, 审查和深审 5 种角色配置 | 不使用仓库的角色配置 |
+| 本地代理文件 | 只保留仓库版本 | 只删除与仓库相对路径相同的文件 |
+| 模型列表 | 使用仓库的 `models.local.json` | 删除 `models.local.json`, 由 Codex 管理 |
+
+## 在线安装
+
 在 PowerShell 中任选一条命令, 将 `release` 版本安装到 `$HOME/.codex`. 需要 PowerShell 7+ 和 Node.js 18+.
 
 > Windows 安装器会将 pwsh 和 Windows PowerShell 5.1 的当前用户执行策略设为 `Unrestricted`, 包括预览时. 正式安装前会备份已有配置.
@@ -10,13 +22,13 @@
 pwsh -NoProfile -Command "& ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/jiangxiaoxu/codex-home-config/release/install-codex-home-config.ps1'))) -Interactive"
 ```
 
-**完整版** | 替换整个 `agents/` 目录, 安装子代理调度和本地模型目录覆盖.
+**完整版**
 
 ```powershell
 pwsh -NoProfile -Command "& ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/jiangxiaoxu/codex-home-config/release/install-codex-home-config.ps1')))"
 ```
 
-**精简版** | 移除子代理调度和本地模型目录覆盖, 只删除 `agents/` 中与仓库相对路径相同的文件.
+**精简版**
 
 ```powershell
 pwsh -NoProfile -Command "& ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/jiangxiaoxu/codex-home-config/release/install-codex-home-config.ps1'))) -Slim"
@@ -126,14 +138,13 @@ pwsh -NoProfile -File .\install-codex-home-config.ps1 -UsePublishedRelease -Inte
 </details>
 
 <details>
-<summary>安装会覆盖或删除什么? 备份在哪里?</summary>
+<summary>切换版本和备份</summary>
 
-| 项目 | 完整版 | 精简版 |
-|---|---|---|
-| `AGENTS.md` 的 `## 子代理调度` 和 `[features.multi_agent_v2]` | 安装 | 移除 |
-| `agents/` | 整目录替换, 移除本地独有文件 | 仅删除与仓库相对路径相同的文件, 包括本地修改过的文件 |
-| `models.local.json` | 有快照时覆盖, 否则保留 | 删除 |
-| `model_catalog_json` | 有模型文件时写入绝对路径, 否则保留 | 删除配置项, 保留指向的其他文件 |
+每次安装都按本次选择的版本更新. 切回完整版会使用当前仓库快照, 不会自动恢复上次备份.
+
+精简版会删除 `agents/worker.toml`, 即使你修改过它, 但会保留 `agents/team/worker.toml`. 这个规则只适用于文件. 当前仓库未定义 `config.toml` 中的 `[agents]` 表, 两个版本都会移除本地的这张表.
+
+精简版会删除目标目录中的 `models.local.json` 和 `model_catalog_json` 设置. 如果该设置指向其他文件, 文件本身会保留. 完整版在仓库缺少模型快照时保留目标文件, 只要目标目录中有 `models.local.json` 就将其绝对路径写入 `model_catalog_json`.
 
 两种模式都会替换 `skills/jiangxiaoxu/`. 快照缺少该目录时会移除目标同名目录, 并清理空的 `skills/`.
 
