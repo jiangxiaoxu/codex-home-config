@@ -227,47 +227,51 @@ function Assert-GitHubAuthentication {
         return $runtimeState.GitHubToken
     }
 
+    $installHelp = "在 Windows PowerShell 中运行以下命令, 或从 https://cli.github.com/ 手动安装 GitHub CLI. 安装后重新打开终端.`nwinget install --id GitHub.cli --exact"
+    $loginHelp = "请运行以下命令完成浏览器授权, 再重新运行原命令.`ngh auth login --hostname github.com --git-protocol https --web"
     $ghExecutable = Get-GitHubCliExecutable
     $previousErrorActionPreference = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Continue'
         if ([string]::IsNullOrWhiteSpace($ghExecutable)) {
             if ($DryRun) {
-                throw 'GitHub CLI is required for online DryRun. Install gh and run gh auth login --hostname github.com --web, then retry.'
+                throw "在线 -DryRun 未找到 GitHub CLI (gh), 预览不会自动安装或登录.`n$installHelp`n$loginHelp"
             }
             $winget = Get-Command winget -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
             if ($env:OS -ne 'Windows_NT' -or $null -eq $winget) {
-                throw 'GitHub CLI is required for online installation, but automatic installation requires Windows and winget. Install gh from https://cli.github.com/ and retry.'
+                throw '未找到 GitHub CLI (gh), 当前环境无法使用 winget 自动安装. 请从 https://cli.github.com/ 安装, 重新打开终端后再次运行原命令, 安装器会引导登录.'
             }
 
-            Write-StageMessage 'Installing GitHub CLI with winget...'
+            Write-StageMessage '未找到 GitHub CLI (gh), 正在通过 winget 安装. 如果出现 Windows 管理员授权窗口, 请确认后等待安装完成.'
             & $winget.Source install --id GitHub.cli --exact --source winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity | Out-Host
             $installExitCode = $LASTEXITCODE
             if ($installExitCode -ne 0) {
-                throw "GitHub CLI installation failed with exit code $installExitCode. Resolve the winget error and retry."
+                throw "GitHub CLI 自动安装失败 (退出码 $installExitCode).`n$installHelp`n$loginHelp"
             }
             $ghExecutable = Get-GitHubCliExecutable
             if ([string]::IsNullOrWhiteSpace($ghExecutable)) {
-                throw 'GitHub CLI was installed but gh.exe could not be found. Reopen PowerShell and retry.'
+                throw '安装后仍未找到 gh.exe. 请重新打开 PowerShell, 运行 gh --version. 显示版本号后重试原命令. 若仍找不到 gh, 请从 https://cli.github.com/ 安装.'
             }
         }
 
+        Write-StageMessage '正在检查 GitHub CLI (gh) 的登录状态...'
         $null = & $ghExecutable auth status --active --hostname github.com 2>&1
         $authExitCode = $LASTEXITCODE
         if ($authExitCode -ne 0) {
             if ($DryRun) {
-                throw 'GitHub authentication is required for online DryRun. Run gh auth login --hostname github.com --web, then retry.'
+                throw "在线 -DryRun 未检测到有效的 GitHub 登录, 预览不会自动登录.`n$loginHelp"
             }
-            Write-StageMessage 'Sign in to GitHub in your browser to continue installation...'
+            Write-StageMessage '未检测到有效的 GitHub 登录. 请保持终端打开, 按 gh 的提示复制一次性代码并按回车打开浏览器.'
+            Write-StageMessage '若浏览器没有打开, 请访问 https://github.com/login/device 输入代码并授权 GitHub CLI. 授权后安装会自动继续.'
             & $ghExecutable auth login --hostname github.com --git-protocol https --web | Out-Host
             $loginExitCode = $LASTEXITCODE
             if ($loginExitCode -ne 0) {
-                throw "GitHub login failed or was cancelled (exit code $loginExitCode). Installation stopped."
+                throw "GitHub CLI 登录失败或已取消 (退出码 $loginExitCode).`n$loginHelp"
             }
             $null = & $ghExecutable auth status --active --hostname github.com 2>&1
             $authExitCode = $LASTEXITCODE
             if ($authExitCode -ne 0) {
-                throw 'GitHub authentication could not be verified after login. Check gh auth status --hostname github.com and retry.'
+                throw "无法验证 GitHub 登录. 请先运行 gh auth status --hostname github.com 检查状态.`n$loginHelp"
             }
         }
 
@@ -275,8 +279,9 @@ function Assert-GitHubAuthentication {
         $tokenExitCode = $LASTEXITCODE
         $token = ($tokenOutput -join '').Trim()
         if ($tokenExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($token)) {
-            throw 'Unable to obtain the GitHub authentication token. Run gh auth login --hostname github.com --web and retry.'
+            throw "GitHub CLI 无法获取登录凭据.`n$loginHelp"
         }
+        Write-StageMessage 'GitHub 登录验证通过, 正在获取 release 版本...'
         $runtimeState.GitHubToken = $token
         return $token
     }

@@ -919,7 +919,10 @@ test('a failed local git pull stops before touching the install target', { skip:
   });
 });
 
-test('UsePublishedRelease installs GitHub CLI and logs in before installing, including without a refreshed PATH', { skip: !hasPwsh || process.platform !== 'win32' }, () => {
+const ghInstallHelp = /winget install --id GitHub\.cli --exact|https:\/\/cli\.github\.com\//;
+const ghLoginHelp = /gh auth login --hostname github\.com --git-protocol https --web/;
+
+test('UsePublishedRelease guides GitHub CLI installation and browser login in Chinese without a refreshed PATH', { skip: !hasPwsh || process.platform !== 'win32' }, () => {
   withTempDir((tempDir) => {
     const { localPath } = createLocalRepository(tempDir);
     const archivePath = createPublishedReleaseArchive(tempDir);
@@ -934,6 +937,10 @@ test('UsePublishedRelease installs GitHub CLI and logs in before installing, inc
     assert.equal(result.status, 0, output);
     assert.match(readFileSync(join(targetPath, 'config.toml'), 'utf8'), /published-release/);
     assert.doesNotMatch(output, /mock-github-secret/);
+    assert.match(output, /安装.*GitHub CLI|GitHub CLI.*安装/);
+    assert.match(output, /浏览器/);
+    assert.match(output, /一次性/);
+    assert.match(output, /https:\/\/github\.com\/login\/device/);
     const calls = readFileSync(ghLogPath, 'utf8').trim().split(/\r?\n/);
     assert.match(calls[0], /^winget install .*--id GitHub\.cli.*--exact.*--source winget/);
     assert.equal(calls.filter((line) => line.startsWith('winget ')).length, 1);
@@ -960,7 +967,8 @@ for (const failure of ['install', 'login']) {
       });
       const output = [result.stdout, result.stderr].filter(Boolean).join('\n');
       assert.notEqual(result.status, 0, output);
-      assert.match(output, /GitHub CLI|GitHub.*login/i);
+      assert.match(output, failure === 'install' ? /安装/ : /登录/);
+      assert.match(output, failure === 'install' ? ghInstallHelp : ghLoginHelp);
       const calls = readFileSync(ghLogPath, 'utf8').trim().split(/\r?\n/);
       assert.equal(calls.filter((line) => line.startsWith(failure === 'install' ? 'winget ' : 'gh auth login ')).length, 1);
       assert.ok(!calls.includes('api commit'));
@@ -987,6 +995,8 @@ test('UsePublishedRelease DryRun requires existing GitHub CLI authentication wit
       const output = [result.stdout, result.stderr].filter(Boolean).join('\n');
       assert.notEqual(result.status, 0, output);
       assert.match(output, /DryRun|dry run/i);
+      assert.match(output, ghInstalled ? /登录/ : /安装/);
+      assert.match(output, ghInstalled ? ghLoginHelp : ghInstallHelp);
       const calls = existsSync(ghLogPath) ? readFileSync(ghLogPath, 'utf8') : '';
       assert.doesNotMatch(calls, /winget |gh auth login |api commit/);
       assert.deepEqual(readFileSync(join(targetPath, 'config.toml')), originalConfig);
@@ -1016,6 +1026,7 @@ test('UsePublishedRelease ignores a dirty local checkout and installs the mocked
     assert.ok(!existsSync(join(targetPath, 'config-thread-memory.toml')));
     assert.equal(readFileSync(join(targetPath, 'AGENTS.md'), 'utf8'), 'published release instructions\n\n## 子代理调度\n\npublished schedule\n');
     assert.doesNotMatch(readFileSync(join(tempDir, 'github-cli.log'), 'utf8'), /winget |gh auth login /);
+    assert.doesNotMatch(result.stdout, /https:\/\/github\.com\/login\/device/);
     assert.doesNotMatch([result.stdout, result.stderr].join('\n'), /mock-github-secret/);
   });
 });
