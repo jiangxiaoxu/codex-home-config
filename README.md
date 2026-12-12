@@ -4,9 +4,9 @@
 
 | 对比项 | 完整版 (默认) | 精简版 (`-Slim`) |
 |---|---|---|
-| 子代理调度 | 鼓励并行分工, 区分常规审查和深度审查 | 沿用 Codex 默认调度, 不禁用子代理 |
+| 子代理调度 | 鼓励并行分工, `principal` 负责技术规划, 架构决策和独立审查 | 沿用 Codex 默认调度, 不禁用子代理 |
 | 并发和等待 | 每个会话最多 96 个并发线程, 默认等待 5 分钟 | 沿用 Codex 默认值 |
-| 代理角色 | 提供执行, 探索, 等待, 审查和深审 5 种角色配置 | 不使用仓库的角色配置 |
+| 代理角色 | 提供 `worker`, `explorer`, `awaiter`, `principal` 4 种角色 | 不使用仓库的角色配置 |
 | 本地代理文件 | 只保留仓库版本 | 只删除与仓库相对路径相同的文件 |
 | 模型列表 | 使用仓库的 `models.local.json` | 删除 `models.local.json`, 由 Codex 管理 |
 | 上下文窗口 | 删除 `model_context_window` | 保留本地设置, 未设置时不添加 |
@@ -150,6 +150,8 @@ pwsh -NoProfile -File .\install-codex-home-config.ps1 -UsePublishedRelease -Inte
 <summary>切换版本和备份</summary>
 
 每次安装都按本次选择的版本更新. 切回完整版会使用当前仓库快照, 不会自动恢复上次备份.
+
+深度审查和修复复核现由 `principal` (`gpt-6.3-astra`, `xhigh`) 负责. 从旧版升级时, 完整版会移除 `agents/deep_reviewer.toml`. 精简版只清理当前快照中的同名文件, 因此会保留这个旧文件.
 
 精简版会删除 `agents/worker.toml`, 即使你修改过它, 但会保留 `agents/team/worker.toml`. 这个规则只适用于文件. 当前仓库未定义 `config.toml` 中的 `[agents]` 表, 两个版本都会移除本地的这张表.
 
