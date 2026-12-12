@@ -4909,8 +4909,12 @@ var process = require("node:process");
 var TOML = require_toml();
 var { parseTOML } = require_lib();
 var minimumNodeMajorVersion = 18;
-var threadMemoryConfigFileName = "config-thread-memory.toml";
+var multiAgentPath = ["features", "multi_agent_v2"];
 var tokenBudgetPath = ["features", "token_budget"];
+var featureFragments = [
+  { name: "multi-agent", fileName: "config-multi-agent.toml", path: multiAgentPath },
+  { name: "thread-memory", fileName: "config-thread-memory.toml", path: tokenBudgetPath }
+];
 var preferredTopLevelKeyOrder = [
   "model",
   "model_reasoning_effort"
@@ -5079,39 +5083,38 @@ function normalizeDeveloperInstructionNewlines(value) {
   }
   return value;
 }
-function renderValidatedTomlContent(filePath, value, { requireStandaloneTokenBudget = false } = {}) {
+function renderValidatedTomlContent(filePath, value, standalonePaths = []) {
   const generatedContent = TOML.stringify(orderTopLevelKeys(value));
-  const content = requireStandaloneTokenBudget ? ensureStandaloneTokenBudget(generatedContent) : generatedContent;
-  const generatedConfig = parseGeneratedTomlContent(filePath, content, { requireStandaloneTokenBudget });
+  const content = standalonePaths.reduce(ensureStandaloneTable, generatedContent);
+  const generatedConfig = parseGeneratedTomlContent(filePath, content, standalonePaths);
   if (!tomlValuesEqual(generatedConfig, value)) {
     throw new Error(`Refusing to write generated TOML with unexpected semantics to ${resolve(filePath)}.`);
   }
   return { content, generatedConfig };
 }
-function writeMergeInstallTomlFile({ outputPath, sourceConfig, targetSnapshot, replaceLegacyTokenBudget = false, installStandaloneTokenBudget = false }) {
+function writeMergeInstallTomlFile({ outputPath, sourceConfig, mergedConfig, targetSnapshot, legacyPaths, standalonePaths }) {
   const { config: targetConfig, text: targetText } = targetSnapshot;
-  const mergedConfig = buildMergeInstallConfig(sourceConfig, targetConfig);
   const content = buildMergeInstallTomlContent({
     sourceConfig,
     mergedConfig,
     targetConfig,
     targetText,
-    replaceLegacyTokenBudget,
-    installStandaloneTokenBudget
+    legacyPaths,
+    standalonePaths
   });
-  const generatedConfig = parseGeneratedTomlContent(outputPath, content, { requireStandaloneTokenBudget: installStandaloneTokenBudget });
+  const generatedConfig = parseGeneratedTomlContent(outputPath, content, standalonePaths);
   if (!tomlValuesEqual(generatedConfig, mergedConfig)) {
     throw new Error(`Refusing to write generated TOML with unexpected semantics to ${resolve(outputPath)}.`);
   }
   const expectedSnapshot = relative(outputPath, targetSnapshot.resolvedPath) === "" ? targetSnapshot : null;
   writeValidatedTomlContent(outputPath, content, { expectedSnapshot, generatedConfig });
 }
-function parseGeneratedTomlContent(filePath, content, { requireStandaloneTokenBudget = false } = {}) {
+function parseGeneratedTomlContent(filePath, content, standalonePaths = []) {
   const resolvedPath = resolve(filePath);
   try {
     const ast = parseTOML(content);
-    if (requireStandaloneTokenBudget && !hasStandaloneTokenBudget(ast)) {
-      throw new Error("features.token_budget must be defined as a standalone table.");
+    for (const path of standalonePaths) {
+      if (!hasStandaloneTable(ast, path)) throw new Error(`${path.join(".")} must be defined as a standalone table.`);
     }
     return normalizeDeveloperInstructionNewlines(TOML.parse(content));
   } catch (error) {
@@ -5147,9 +5150,9 @@ function assertTomlSnapshotUnchanged(filePath, expectedSnapshot) {
     throw new Error(`Refusing to replace ${resolvedPath} because it changed while TOML output was being generated.`);
   }
 }
-function buildMergeInstallTomlContent({ sourceConfig, mergedConfig, targetConfig = {}, targetText, replaceLegacyTokenBudget = false, installStandaloneTokenBudget = false }) {
-  const preservedTargetSections = targetText === null || targetText.length === 0 ? { dottedTableOwners: /* @__PURE__ */ new Map(), nestedKeyValueContent: /* @__PURE__ */ new Map(), preferredRoot: "", preservedNodePaths: /* @__PURE__ */ new Set(), root: "", tables: "" } : collectPreservedTargetTomlSections(targetText, targetConfig, mergedConfig, { replaceLegacyTokenBudget, installStandaloneTokenBudget });
-  const sourceContribution = buildMergeInstallSourceContribution(sourceConfig, mergedConfig, targetConfig, preservedTargetSections.preservedNodePaths, { replaceLegacyTokenBudget });
+function buildMergeInstallTomlContent({ sourceConfig, mergedConfig, targetConfig = {}, targetText, legacyPaths = [], standalonePaths = [] }) {
+  const preservedTargetSections = targetText === null || targetText.length === 0 ? { dottedTableOwners: /* @__PURE__ */ new Map(), nestedKeyValueContent: /* @__PURE__ */ new Map(), preferredRoot: "", preservedNodePaths: /* @__PURE__ */ new Set(), root: "", tables: "" } : collectPreservedTargetTomlSections(targetText, targetConfig, mergedConfig, { legacyPaths, standalonePaths });
+  const sourceContribution = buildMergeInstallSourceContribution(sourceConfig, mergedConfig, targetConfig, preservedTargetSections.preservedNodePaths, { legacyPaths });
   const generatedContent = relocateDottedTableContent(
     TOML.stringify(orderTopLevelKeys(sourceContribution)),
     preservedTargetSections.dottedTableOwners,
@@ -5167,7 +5170,7 @@ function buildMergeInstallTomlContent({ sourceConfig, mergedConfig, targetConfig
     const tableContent = joinTomlFragments(managedSections.tables, preservedTargetSections.tables);
     content = joinTomlFragments(rootContent, tableContent);
   }
-  return installStandaloneTokenBudget ? ensureStandaloneTokenBudget(content) : content;
+  return standalonePaths.reduce(ensureStandaloneTable, content);
 }
 function joinTomlFragments(leftContent, rightContent) {
   if (leftContent.length === 0) {
@@ -5181,10 +5184,10 @@ function joinTomlFragments(leftContent, rightContent) {
   return `${normalizedLeft}
 ${normalizedRight}`;
 }
-function buildMergeInstallSourceContribution(sourceConfig, mergedConfig, targetConfig = {}, preservedNodePaths = /* @__PURE__ */ new Set(), { replaceLegacyTokenBudget = false } = {}) {
+function buildMergeInstallSourceContribution(sourceConfig, mergedConfig, targetConfig = {}, preservedNodePaths = /* @__PURE__ */ new Set(), { legacyPaths = [] } = {}) {
   const contribution = {};
   for (const [key, mergedValue] of Object.entries(mergedConfig)) {
-    if (canPreserveTomlValue(targetConfig, mergedConfig, key) && !(replaceLegacyTokenBudget && key === tokenBudgetPath[0])) {
+    if (canPreserveTomlValue(targetConfig, mergedConfig, key) && !legacyPaths.some((path) => key === path[0])) {
       continue;
     }
     if (installPreservedTopLevelTables.has(key) || installRemovedTopLevelKeys.has(key) || installPreservedTopLevelKeys.has(key)) {
@@ -5228,7 +5231,7 @@ function collectPreservedTargetTomlContent(targetText, _sourceConfig, targetConf
   const sections = collectPreservedTargetTomlSections(targetText, targetConfig, mergedConfig);
   return `${sections.preferredRoot}${sections.root}${sections.tables}`;
 }
-function collectPreservedTargetTomlSections(targetText, targetConfig, mergedConfig, { replaceLegacyTokenBudget = false, installStandaloneTokenBudget = false } = {}) {
+function collectPreservedTargetTomlSections(targetText, targetConfig, mergedConfig, { legacyPaths = [], standalonePaths = [] } = {}) {
   let targetAst;
   try {
     targetAst = parseTOML(targetText);
@@ -5236,13 +5239,13 @@ function collectPreservedTargetTomlSections(targetText, targetConfig, mergedConf
     throw new Error(`Failed to parse target TOML syntax for syntax-preserving merge: ${error.message}`);
   }
   function preserveOriginalPath(path) {
-    if (replaceLegacyTokenBudget && (isTomlPathPrefix(tokenBudgetPath, path) || isTomlPathPrefix(path, tokenBudgetPath))) {
+    if (legacyPaths.some((legacy) => isTomlPathPrefix(legacy, path) || isTomlPathPrefix(path, legacy))) {
       return false;
     }
     return shouldPreserveTargetTomlPath(path, targetConfig, mergedConfig);
   }
   function canRenderInlineAssignment(path, mergedValue) {
-    if (replaceLegacyTokenBudget && isTomlPathPrefix(tokenBudgetPath, path) || installStandaloneTokenBudget && isTomlPathPrefix(path, tokenBudgetPath)) {
+    if (legacyPaths.some((legacy) => isTomlPathPrefix(legacy, path)) || standalonePaths.some((table) => isTomlPathPrefix(path, table))) {
       return false;
     }
     return isTomlObject(mergedValue) && !(mergedValue instanceof Date);
@@ -5345,16 +5348,16 @@ function splitTomlRootAndTableContent(content) {
     tables: content.slice(tableStart)
   };
 }
-function ensureStandaloneTokenBudget(content) {
+function ensureStandaloneTable(content, featurePath) {
   const ast = parseTOML(content);
-  if (hasStandaloneTokenBudget(ast)) return content;
+  if (hasStandaloneTable(ast, featurePath)) return content;
   const nodes = ast.body[0].body;
   let before;
   let after;
   for (let index = 0; index < nodes.length; index += 1) {
     const node = nodes[index];
     const tablePath = node.type === "TOMLTable" ? getTomlNodePath(node) : [];
-    if (node.type === "TOMLTable" && isTomlPathPrefix(tokenBudgetPath, tablePath)) {
+    if (node.type === "TOMLTable" && isTomlPathPrefix(featurePath, tablePath)) {
       const offset2 = index === 0 ? 0 : findTomlLineEnd(content, nodes[index - 1].range[1]);
       before = content.slice(0, offset2);
       after = content.slice(offset2);
@@ -5363,7 +5366,7 @@ function ensureStandaloneTokenBudget(content) {
     const assignments = node.type === "TOMLKeyValue" ? [node] : node.body;
     const emptyTableAssignment = assignments.find((assignment) => {
       const path = [...tablePath, ...getTomlNodePath(assignment)];
-      return path.length === tokenBudgetPath.length && isTomlPathPrefix(tokenBudgetPath, path) && assignment.value.type === "TOMLInlineTable" && assignment.value.body.length === 0;
+      return path.length === featurePath.length && isTomlPathPrefix(featurePath, path) && assignment.value.type === "TOMLInlineTable" && assignment.value.body.length === 0;
     });
     if (emptyTableAssignment === void 0) continue;
     const owner = node.type === "TOMLTable" ? node : nodes.filter((candidate) => candidate.type === "TOMLKeyValue").at(-1);
@@ -5374,8 +5377,9 @@ function ensureStandaloneTokenBudget(content) {
     after = content.slice(offset);
     break;
   }
-  if (before === void 0) throw new Error("Unable to render features.token_budget as a standalone table.");
-  const header = "[features.token_budget]\n";
+  if (before === void 0) throw new Error(`Unable to render ${featurePath.join(".")} as a standalone table.`);
+  const header = `[${featurePath.join(".")}]
+`;
   return joinTomlFragments(before, `${header}${after.length > 0 && !/^\r?\n/.test(after) ? "\n" : ""}${after}`);
 }
 function relocateDottedTableContent(managedContent, dottedTableOwners, nestedKeyValueContent) {
@@ -5674,10 +5678,12 @@ function buildMergeInstallConfig(sourceConfig, targetConfig) {
   }
   preserveNestedPaths(mergedConfig, targetConfig, installPreservedNestedPaths);
   removeNestedPaths(mergedConfig, installRemovedNestedPaths);
-  const installTokenBudget = isThreadMemoryEnabled(targetConfig) && readNestedPath(sourceConfig, tokenBudgetPath) !== void 0;
-  if (!installTokenBudget && readNestedPath(mergedConfig, tokenBudgetPath) !== void 0) {
-    mergedConfig.features = { ...mergedConfig.features };
-    removeNestedPath(mergedConfig, tokenBudgetPath);
+  for (const { path } of featureFragments) {
+    const install = readNestedPath(sourceConfig, path) !== void 0 && (path !== tokenBudgetPath || isThreadMemoryEnabled(targetConfig));
+    if (!install && readNestedPath(mergedConfig, path) !== void 0) {
+      mergedConfig.features = { ...mergedConfig.features };
+      removeNestedPath(mergedConfig, path);
+    }
   }
   removeRetiredPlugin(mergedConfig);
   return mergedConfig;
@@ -5721,7 +5727,7 @@ function buildPublishedSyncConfig(localConfig, managedConfig) {
     setTomlProperty(publishedConfig, key, localConfig[key]);
   }
   const orderedConfig = orderTomlKeysLike(publishedConfig, activeManagedConfig);
-  for (const pathSegments of [...syncExcludedNestedPaths, tokenBudgetPath]) {
+  for (const pathSegments of [...syncExcludedNestedPaths, multiAgentPath, tokenBudgetPath]) {
     removeNestedPath(orderedConfig, pathSegments, { keepTopLevel: pathSegments[0] === "features" });
   }
   removeRetiredPlugin(orderedConfig);
@@ -5822,114 +5828,118 @@ function writeNestedPath(config, pathSegments, value) {
 function isThreadMemoryEnabled(config) {
   return readNestedPath(config, ["plugins", "thread-memory@jxx-codex-plugins", "enabled"]) === true;
 }
-function hasStandaloneTokenBudget(ast) {
-  return ast?.body[0].body.some((node) => node.type === "TOMLTable" && node.kind === "standard" && node.resolvedKey.length === tokenBudgetPath.length && isTomlPathPrefix(tokenBudgetPath, node.resolvedKey)) ?? false;
-}
-function hasNonStandaloneTokenBudget(snapshot) {
-  return readNestedPath(snapshot.config, tokenBudgetPath) !== void 0 && !hasStandaloneTokenBudget(snapshot.ast);
+function hasStandaloneTable(ast, path) {
+  return ast?.body[0].body.some((node) => node.type === "TOMLTable" && node.kind === "standard" && node.resolvedKey.length === path.length && isTomlPathPrefix(path, node.resolvedKey)) ?? false;
 }
 function assertBaseConfigFilePath(filePath) {
-  if (basename(filePath).toLowerCase() === threadMemoryConfigFileName) {
-    throw new Error(`The file ${resolve(filePath)} is reserved for the thread-memory configuration fragment.`);
+  const fragment = featureFragments.find(({ fileName }) => basename(filePath).toLowerCase() === fileName);
+  if (fragment) {
+    throw new Error(`The file ${resolve(filePath)} is reserved for the ${fragment.name} configuration fragment.`);
   }
 }
-function readManagedConfigSnapshots(basePath, { ignoreThreadMemory = false } = {}) {
+function readManagedConfigSnapshots(basePath, localSnapshot = null) {
   assertBaseConfigFilePath(basePath);
   const base = readTomlSnapshot(basePath);
-  const threadMemoryPath = resolve(dirname(base.resolvedPath), threadMemoryConfigFileName);
-  if (readNestedPath(base.config, tokenBudgetPath) !== void 0) {
-    throw new Error(`features.token_budget must be managed in ${threadMemoryPath}, not ${base.resolvedPath}.`);
-  }
-  if (ignoreThreadMemory) {
-    if (!statSync(threadMemoryPath, { throwIfNoEntry: false })?.isFile()) {
-      throw new Error(`TOML file was not found: ${threadMemoryPath}`);
+  const fragments = [];
+  for (const { fileName, path } of featureFragments) {
+    const fragmentPath = resolve(dirname(base.resolvedPath), fileName);
+    const key = path.join(".");
+    if (readNestedPath(base.config, path) !== void 0) {
+      throw new Error(`${key} must be managed in ${fragmentPath}, not ${base.resolvedPath}.`);
     }
-    return { base, threadMemory: null, tokenBudget: void 0 };
+    if (localSnapshot && readNestedPath(localSnapshot.config, path) !== void 0 && !hasStandaloneTable(localSnapshot.ast, path)) {
+      if (!statSync(fragmentPath, { throwIfNoEntry: false })?.isFile()) {
+        throw new Error(`TOML file was not found: ${fragmentPath}`);
+      }
+      continue;
+    }
+    const snapshot = readTomlSnapshot(fragmentPath);
+    const value = readNestedPath(snapshot.config, path);
+    if (value !== void 0 && !hasStandaloneTable(snapshot.ast, path)) {
+      throw new Error(`${key} must use an explicit [${key}] table in ${snapshot.resolvedPath}.`);
+    }
+    const otherConfig = cloneTomlValue(snapshot.config);
+    removeNestedPath(otherConfig, path);
+    if (Object.keys(otherConfig).length !== 0) {
+      throw new Error(`Only ${key} may be managed in ${snapshot.resolvedPath}.`);
+    }
+    fragments.push({ fileName, path, snapshot, value });
   }
-  const threadMemory = readTomlSnapshot(threadMemoryPath);
-  const tokenBudget = readNestedPath(threadMemory.config, tokenBudgetPath);
-  if (tokenBudget !== void 0 && !hasStandaloneTokenBudget(threadMemory.ast)) {
-    throw new Error(`features.token_budget must use an explicit [features.token_budget] table in ${threadMemory.resolvedPath}.`);
-  }
-  const otherConfig = cloneTomlValue(threadMemory.config);
-  removeNestedPath(otherConfig, tokenBudgetPath);
-  if (Object.keys(otherConfig).length !== 0) {
-    throw new Error(`Only features.token_budget may be managed in ${threadMemory.resolvedPath}.`);
-  }
-  return { base, threadMemory, tokenBudget };
+  return { base, fragments };
 }
-function mergeInstallConfig({ sourcePath, targetPath, outputPath, modelCatalogJson }) {
+function mergeInstallConfig({ sourcePath, targetPath, outputPath, modelCatalogJson, slim = false }) {
   assertBaseConfigFilePath(outputPath);
   const targetSnapshot = readTomlSnapshot(targetPath, { allowMissing: true });
-  const replaceLegacyTokenBudget = hasNonStandaloneTokenBudget(targetSnapshot);
-  const { base, tokenBudget } = readManagedConfigSnapshots(sourcePath);
+  const { base, fragments } = readManagedConfigSnapshots(sourcePath);
   const sourceConfig = base.config;
-  const installStandaloneTokenBudget = isThreadMemoryEnabled(targetSnapshot.config) && tokenBudget !== void 0;
-  if (installStandaloneTokenBudget) {
+  const legacyPaths = [];
+  const standalonePaths = [];
+  for (const { path, value } of fragments) {
+    if (readNestedPath(targetSnapshot.config, path) !== void 0 && !hasStandaloneTable(targetSnapshot.ast, path)) {
+      legacyPaths.push(path);
+    }
+    if (value === void 0 || (path === multiAgentPath ? slim : !isThreadMemoryEnabled(targetSnapshot.config))) continue;
     if (!hasOwn(sourceConfig, "features") && isTomlObject(targetSnapshot.config.features)) {
       sourceConfig.features = { ...targetSnapshot.config.features };
+      delete sourceConfig.features.multi_agent_v2;
       delete sourceConfig.features.token_budget;
     }
-    writeNestedPath(sourceConfig, tokenBudgetPath, tokenBudget);
+    if (path === multiAgentPath) {
+      sourceConfig.features = { multi_agent_v2: value, ...sourceConfig.features };
+    } else {
+      writeNestedPath(sourceConfig, path, value);
+    }
+    standalonePaths.push(path);
   }
   if (typeof modelCatalogJson !== "undefined") {
     sourceConfig.model_catalog_json = modelCatalogJson;
   }
-  writeMergeInstallTomlFile({
-    outputPath,
-    sourceConfig,
-    targetSnapshot,
-    replaceLegacyTokenBudget,
-    installStandaloneTokenBudget
-  });
+  const mergedConfig = buildMergeInstallConfig(sourceConfig, targetSnapshot.config);
+  if (slim) delete mergedConfig.model_catalog_json;
+  writeMergeInstallTomlFile({ outputPath, sourceConfig, mergedConfig, targetSnapshot, legacyPaths, standalonePaths });
 }
 function publishSyncConfig({ localPath, managedPath, outputPath }) {
   assertBaseConfigFilePath(outputPath);
   const localSnapshot = readTomlSnapshot(localPath);
   const localConfig = localSnapshot.config;
-  const ignoreThreadMemory = hasNonStandaloneTokenBudget(localSnapshot);
-  const { base, threadMemory } = readManagedConfigSnapshots(managedPath, { ignoreThreadMemory });
+  const { base, fragments } = readManagedConfigSnapshots(managedPath, localSnapshot);
   const publishedConfig = buildPublishedSyncConfig(localConfig, base.config);
-  const baseOutput = renderValidatedTomlContent(outputPath, publishedConfig);
-  const expectedBase = relative(outputPath, base.resolvedPath) === "" ? base : null;
-  if (ignoreThreadMemory) {
-    writeValidatedTomlContent(outputPath, baseOutput.content, { expectedSnapshot: expectedBase, generatedConfig: baseOutput.generatedConfig });
-    return;
-  }
-  const threadMemoryOutputPath = resolve(dirname(resolve(outputPath)), threadMemoryConfigFileName);
-  const expectedThreadMemory = relative(threadMemoryOutputPath, threadMemory.resolvedPath) === "" ? threadMemory : null;
-  const localTokenBudget = readNestedPath(localConfig, tokenBudgetPath);
-  let threadMemoryOutput;
-  if (isThreadMemoryEnabled(localConfig) && localTokenBudget !== void 0) {
-    const publishedFragment = {};
-    writeNestedPath(publishedFragment, tokenBudgetPath, localTokenBudget);
-    threadMemoryOutput = renderValidatedTomlContent(threadMemoryOutputPath, orderTomlKeysLike(publishedFragment, threadMemory.config), { requireStandaloneTokenBudget: true });
-  } else if (expectedThreadMemory === null) {
-    threadMemoryOutput = { content: threadMemory.text, generatedConfig: threadMemory.config };
-  }
-  const previousBase = expectedBase ?? (threadMemoryOutput ? readTomlSnapshot(outputPath, { allowMissing: true }) : null);
-  writeValidatedTomlContent(outputPath, baseOutput.content, { expectedSnapshot: previousBase, generatedConfig: baseOutput.generatedConfig });
-  if (!threadMemoryOutput) {
-    return;
-  }
-  try {
-    writeValidatedTomlContent(threadMemoryOutputPath, threadMemoryOutput.content, {
-      expectedSnapshot: expectedThreadMemory,
-      generatedConfig: threadMemoryOutput.generatedConfig
-    });
-  } catch (writeError) {
-    const writtenBase = { exists: true, fingerprint: getTomlContentFingerprint(Buffer.from(baseOutput.content, "utf8")) };
-    try {
-      if (previousBase.exists) {
-        writeValidatedTomlContent(outputPath, previousBase.text, { expectedSnapshot: writtenBase, generatedConfig: previousBase.config });
-      } else {
-        assertTomlSnapshotUnchanged(outputPath, writtenBase);
-        unlinkSync(resolve(outputPath));
-      }
-    } catch (restoreError) {
-      throw new Error(`${writeError.message}
-Failed to restore ${resolve(outputPath)}: ${restoreError.message}`);
+  const outputs = [{ path: outputPath, snapshot: base, ...renderValidatedTomlContent(outputPath, publishedConfig) }];
+  for (const { fileName, path, snapshot } of fragments) {
+    const destination = resolve(dirname(resolve(outputPath)), fileName);
+    const value = readNestedPath(localConfig, path);
+    if (value !== void 0 && (path !== tokenBudgetPath || isThreadMemoryEnabled(localConfig))) {
+      const fragment = {};
+      writeNestedPath(fragment, path, value);
+      const rendered = renderValidatedTomlContent(destination, orderTomlKeysLike(fragment, snapshot.config), [path]);
+      outputs.push({ path: destination, snapshot, ...rendered });
+    } else if (relative(destination, snapshot.resolvedPath) !== "") {
+      outputs.push({ path: destination, snapshot, content: snapshot.text, generatedConfig: snapshot.config });
     }
+  }
+  const written = [];
+  try {
+    for (const { path, snapshot, content, generatedConfig } of outputs) {
+      const previous = relative(path, snapshot.resolvedPath) === "" ? snapshot : readTomlSnapshot(path, { allowMissing: true });
+      writeValidatedTomlContent(path, content, { expectedSnapshot: previous, generatedConfig });
+      written.push({ path, previous, content });
+    }
+  } catch (writeError) {
+    const errors = [writeError.message];
+    for (const { path, previous, content } of written.reverse()) {
+      const expectedSnapshot = { exists: true, fingerprint: getTomlContentFingerprint(Buffer.from(content, "utf8")) };
+      try {
+        if (previous.exists) {
+          writeValidatedTomlContent(path, previous.text, { expectedSnapshot, generatedConfig: previous.config });
+        } else {
+          assertTomlSnapshotUnchanged(path, expectedSnapshot);
+          unlinkSync(resolve(path));
+        }
+      } catch (restoreError) {
+        errors.push(`Failed to restore ${resolve(path)}: ${restoreError.message}`);
+      }
+    }
+    if (errors.length > 1) throw new Error(errors.join("\n"));
     throw writeError;
   }
 }
@@ -5945,7 +5955,8 @@ function runCli() {
         sourcePath: options.source,
         targetPath: options.target,
         outputPath: options.output,
-        modelCatalogJson: options["model-catalog-json"]
+        modelCatalogJson: options["model-catalog-json"],
+        slim: options.slim === "1"
       });
       break;
     case "publish-sync":

@@ -117,6 +117,8 @@ function run(command, args, cwd) {
 function writeSnapshot(rootPath, {
   config = 'model = "base"\n',
   threadMemoryConfig = '',
+  multiAgentConfig = '',
+  multiAgentInstructions = '',
   modelsLocal = modelsLocalFixture,
   agents = 'base instructions\n',
   agent = 'base agent\n'
@@ -128,6 +130,8 @@ function writeSnapshot(rootPath, {
   cpSync(configToolPath, join(rootPath, 'tools', 'config-toml-ops.cjs'));
   writeFileSync(join(rootPath, 'managed', 'config.toml'), config, 'utf8');
   writeFileSync(join(rootPath, 'managed', 'config-thread-memory.toml'), threadMemoryConfig, 'utf8');
+  writeFileSync(join(rootPath, 'managed', 'config-multi-agent.toml'), multiAgentConfig, 'utf8');
+  writeFileSync(join(rootPath, 'managed', 'AGENTS-multi-agent.md'), multiAgentInstructions, 'utf8');
   writeFileSync(join(rootPath, 'managed', 'models.local.json'), modelsLocal);
   writeFileSync(join(rootPath, 'managed', 'AGENTS.md'), agents, 'utf8');
   writeFileSync(join(rootPath, 'managed', 'agents', 'reviewer.toml'), agent, 'utf8');
@@ -161,6 +165,8 @@ function createPublishedReleaseArchive(tempDir) {
   writeSnapshot(publishedReleaseSnapshotPath, {
     config: 'model = "published-release"\n',
     threadMemoryConfig: '[features.token_budget]\nenabled = true\n',
+    multiAgentConfig: '[features.multi_agent_v2]\nmax_concurrent_threads_per_session = 4\n',
+    multiAgentInstructions: '## 子代理调度\n\npublished schedule\n',
     agents: 'published release instructions\n',
     agent: 'published release agent\n'
   });
@@ -424,7 +430,7 @@ function runSyncFromWindowsPowerShell(repositoryPath, sourcePath, components, { 
   );
 }
 
-test('installer always performs the default installation with no action or component selection', () => {
+test('installer has no action or component selection', () => {
   const installer = readFileSync(installerPath, 'utf8');
 
   assert.doesNotMatch(installer, /\$Action\b|\b-Action\b|\bRestore\b/);
@@ -629,6 +635,167 @@ test('installation requires the target to already enable thread-memory before in
   });
 });
 
+test('Interactive rejects Slim and retries invalid input before previewing the full installation', { skip: !hasPwsh }, () => {
+  withTempDir((tempDir) => {
+    const { localPath } = createLocalRepository(tempDir);
+    const targetPath = join(tempDir, 'target');
+    const conflict = runInstaller(localPath, targetPath, ['-Interactive', '-Slim'], {
+      commandPrefix: "function Read-Host { throw 'Unexpected choice prompt' }"
+    });
+    assert.notEqual(conflict.status, 0, conflict.stdout + conflict.stderr);
+    assert.doesNotMatch(conflict.stdout + conflict.stderr, /Unexpected choice prompt/);
+    assert.ok(!existsSync(targetPath));
+
+    const cancelled = runInstaller(localPath, targetPath, ['-Interactive'], {
+      commandPrefix: "function Read-Host { return '' }"
+    });
+    assert.equal(cancelled.status, 0, cancelled.stdout + cancelled.stderr);
+    assert.match(cancelled.stdout, /1\. 完整版/);
+    assert.match(cancelled.stdout, /2\. 精简版/);
+    assert.ok(!existsSync(targetPath));
+
+    const preview = runInstaller(localPath, targetPath, ['-Interactive', '-DryRun'], {
+      commandPrefix: [
+        '$global:choices = [Collections.Generic.Queue[string]]::new()',
+        "$global:choices.Enqueue('invalid')",
+        "$global:choices.Enqueue('1')",
+        "function Read-Host { Write-Host 'Choice requested'; $global:choices.Dequeue() }"
+      ].join('; ')
+    });
+    assert.equal(preview.status, 0, preview.stdout + preview.stderr);
+    assert.equal(preview.stdout.match(/Choice requested/g)?.length, 2);
+    assert.match(preview.stdout, /^\+model_catalog_json\s*=/m);
+    assert.match(preview.stdout, /^\+base agent$/m);
+    assert.match(preview.stdout, /^models\.local\.json: differs$/m);
+    assert.ok(!existsSync(targetPath));
+  });
+});
+
+test('Interactive slim choice survives the updated installer relaunch without prompting again', { skip: !hasPwsh }, () => {
+  withTempDir((tempDir) => {
+    const { localPath, seedPath } = createLocalRepository(tempDir);
+    const targetPath = join(tempDir, 'target');
+    const updatedInstaller = join(seedPath, 'install-codex-home-config.ps1');
+    writeFileSync(updatedInstaller, readFileSync(updatedInstaller, 'utf8').replace(
+      'Set-StrictMode -Version Latest',
+      "function Read-Host { throw 'Unexpected prompt after relaunch' }\nSet-StrictMode -Version Latest"
+    ));
+    writeFileSync(join(seedPath, 'managed', 'config.toml'), 'model = "pulled-slim"\n');
+    commitAll(seedPath, 'Publish updated installer and configuration');
+    run('git', ['push'], seedPath);
+
+    const result = runInstaller(localPath, targetPath, ['-Interactive'], {
+      commandPrefix: "function Read-Host { Write-Host 'Choice requested'; return '2' }"
+    });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.equal(result.stdout.match(/Choice requested/g)?.length, 1);
+    assert.match(result.stdout, /relaunching the latest installer/i);
+    const config = TOML.parse(readFileSync(join(targetPath, 'config.toml'), 'utf8'));
+    assert.equal(config.model, 'pulled-slim');
+    assert.ok(!Object.hasOwn(config, 'model_catalog_json'));
+    assert.ok(!existsSync(join(targetPath, 'models.local.json')));
+    assert.ok(!existsSync(join(targetPath, 'agents')));
+  });
+});
+
+test('slim installation previews, backs up and removes managed agents, multi-agent overrides and the local model catalog', { skip: !hasPwsh }, () => {
+  withTempDir((tempDir) => {
+    const { localPath } = createLocalRepository(tempDir);
+    const targetPath = join(tempDir, 'target');
+    const configPath = join(targetPath, 'config.toml');
+    const agentsPath = join(targetPath, 'AGENTS.md');
+    const reviewer = join(targetPath, 'agents', 'reviewer.toml');
+    const nestedAgent = join(targetPath, 'agents', 'team', 'worker.toml');
+    const localAgent = join(targetPath, 'agents', 'team', 'reviewer.toml');
+    const modelsPath = join(targetPath, 'models.local.json');
+    const backupRoot = join(targetPath, 'sync_codex-home-config_backup');
+    const base = '## Tools\n\nbase\n\n';
+    const board = '## Board 协作\n\nboard\n';
+    const scheduling = '## 子代理调度\n\nschedule tasks\n';
+    const multiAgent = { max_concurrent_threads_per_session: 8 };
+    writeSnapshot(localPath, {
+      config: '[features]\nunified_exec = true\n',
+      multiAgentConfig: TOML.stringify({ features: { multi_agent_v2: multiAgent } }),
+      agents: base + board,
+      multiAgentInstructions: scheduling
+    });
+    mkdirSync(join(localPath, 'managed', 'agents', 'team'));
+    writeFileSync(join(localPath, 'managed', 'agents', 'team', 'worker.toml'), 'nested worker\n');
+    commitAll(localPath, 'Publish multi-agent overrides');
+
+    const freshPath = join(tempDir, 'fresh');
+    const fresh = runInstaller(localPath, freshPath, ['-Slim']);
+    assert.equal(fresh.status, 0, fresh.stdout + fresh.stderr);
+    assert.ok(!existsSync(join(freshPath, 'agents')));
+    assert.ok(!existsSync(join(freshPath, 'models.local.json')));
+    assert.ok(!Object.hasOwn(TOML.parse(readFileSync(join(freshPath, 'config.toml'), 'utf8')), 'model_catalog_json'));
+    assert.equal(readFileSync(join(freshPath, 'AGENTS.md'), 'utf8'), base + board);
+
+    const full = runInstaller(localPath, targetPath);
+    assert.equal(full.status, 0, full.stdout + full.stderr);
+    const fullConfig = readFileSync(configPath, 'utf8');
+    const fullInstructions = base + scheduling + '\n' + board;
+    assert.equal(TOML.parse(fullConfig).model_catalog_json, modelsPath);
+    assert.deepEqual(readFileSync(modelsPath), modelsLocalFixture);
+    assert.deepEqual(TOML.parse(fullConfig).features, { unified_exec: true, multi_agent_v2: multiAgent });
+    assert.equal(readFileSync(agentsPath, 'utf8'), fullInstructions);
+    assert.ok(!existsSync(join(targetPath, 'config-multi-agent.toml')));
+    assert.ok(!existsSync(join(targetPath, 'AGENTS-multi-agent.md')));
+    assert.equal(readFileSync(reviewer, 'utf8'), 'base agent\n');
+    assert.equal(readFileSync(nestedAgent, 'utf8'), 'nested worker\n');
+    writeFileSync(reviewer, 'edited reviewer\n');
+    writeFileSync(localAgent, 'local reviewer\n');
+
+    const preview = runInstaller(localPath, targetPath, ['-DryRun', '-Slim']);
+    assert.equal(preview.status, 0, preview.stdout + preview.stderr);
+    assert.match(preview.stdout, /^-\s*\[features\.multi_agent_v2\]/m);
+    assert.match(preview.stdout, /^-schedule tasks/m);
+    assert.match(preview.stdout, /^-edited reviewer$/m);
+    assert.match(preview.stdout, /^-nested worker$/m);
+    assert.doesNotMatch(preview.stdout, /local reviewer|team[\\/]reviewer\.toml/);
+    assert.equal(readFileSync(reviewer, 'utf8'), 'edited reviewer\n');
+    assert.equal(readFileSync(nestedAgent, 'utf8'), 'nested worker\n');
+    assert.equal(readFileSync(localAgent, 'utf8'), 'local reviewer\n');
+    assert.match(preview.stdout, /^-model_catalog_json\s*=/m);
+    assert.match(preview.stdout, /^models\.local\.json: differs$/m);
+    assert.doesNotMatch(preview.stdout, /^[+-]\s+"models":/m);
+    assert.deepEqual(readFileSync(modelsPath), modelsLocalFixture);
+    assert.ok(!existsSync(backupRoot));
+    assert.equal(readFileSync(configPath, 'utf8'), fullConfig);
+    assert.equal(readFileSync(agentsPath, 'utf8'), fullInstructions);
+
+    const reduced = runInstaller(localPath, targetPath, ['-Slim']);
+    assert.equal(reduced.status, 0, reduced.stdout + reduced.stderr);
+    const slimConfig = TOML.parse(readFileSync(configPath, 'utf8'));
+    assert.deepEqual(slimConfig.features, { unified_exec: true });
+    assert.ok(!Object.hasOwn(slimConfig, 'model_catalog_json'));
+    assert.ok(!existsSync(modelsPath));
+    const versions = readdirSync(backupRoot);
+    assert.equal(versions.length, 1);
+    const backup = join(backupRoot, versions[0]);
+    assert.deepEqual(readFileSync(join(backup, 'models.local.json')), modelsLocalFixture);
+    assert.equal(readFileSync(join(backup, 'config.toml'), 'utf8'), fullConfig);
+    assert.equal(readFileSync(join(backup, 'AGENTS.md'), 'utf8'), fullInstructions);
+    assert.equal(readFileSync(join(backup, 'agents', 'reviewer.toml'), 'utf8'), 'edited reviewer\n');
+    assert.equal(readFileSync(join(backup, 'agents', 'team', 'worker.toml'), 'utf8'), 'nested worker\n');
+    assert.equal(readFileSync(join(backup, 'agents', 'team', 'reviewer.toml'), 'utf8'), 'local reviewer\n');
+    assert.equal(readFileSync(agentsPath, 'utf8'), base + board);
+    assert.ok(!existsSync(reviewer));
+    assert.ok(!existsSync(nestedAgent));
+    assert.equal(readFileSync(localAgent, 'utf8'), 'local reviewer\n');
+
+    const restored = runInstaller(localPath, targetPath);
+    assert.equal(restored.status, 0, restored.stdout + restored.stderr);
+    const restoredConfig = TOML.parse(readFileSync(configPath, 'utf8'));
+    assert.deepEqual(restoredConfig.features.multi_agent_v2, multiAgent);
+    assert.equal(restoredConfig.model_catalog_json, modelsPath);
+    assert.equal(readFileSync(reviewer, 'utf8'), 'base agent\n');
+    assert.equal(readFileSync(nestedAgent, 'utf8'), 'nested worker\n');
+    assert.deepEqual(readFileSync(modelsPath), modelsLocalFixture);
+    assert.equal(readFileSync(agentsPath, 'utf8'), fullInstructions);
+  });
+});
+
 test('installation and sync require the managed thread-memory config fragment to exist', { skip: !hasPwsh }, () => {
   withTempDir((tempDir) => {
     const { localPath } = createLocalRepository(tempDir);
@@ -679,7 +846,7 @@ test('local repository pull happens before default installation and installs the
   });
 });
 
-test('default installation tolerates a snapshot without models.local.json and preserves the local file', { skip: !hasPwsh }, () => {
+test('without a models snapshot default installation preserves the local file and slim installation backs it up and removes it', { skip: !hasPwsh }, () => {
   withTempDir((tempDir) => {
     const { localPath, seedPath } = createLocalRepository(tempDir);
     const targetPath = join(tempDir, 'target');
@@ -702,6 +869,16 @@ test('default installation tolerates a snapshot without models.local.json and pr
       ),
       'a missing managed models.local.json must not create a models-only backup'
     );
+
+    const slim = runInstaller(localPath, targetPath, ['-Slim']);
+    assert.equal(slim.status, 0, slim.stdout + slim.stderr);
+    assert.ok(!existsSync(join(targetPath, 'models.local.json')));
+    assert.ok(!Object.hasOwn(TOML.parse(readFileSync(join(targetPath, 'config.toml'), 'utf8')), 'model_catalog_json'));
+    const backups = readdirSync(backupRoot)
+      .map((version) => join(backupRoot, version, 'models.local.json'))
+      .filter(existsSync);
+    assert.equal(backups.length, 1);
+    assert.deepEqual(readFileSync(backups[0]), originalModelsLocal);
   });
 });
 
@@ -835,14 +1012,15 @@ test('UsePublishedRelease ignores a dirty local checkout and installs the mocked
     const installed = TOML.parse(readFileSync(join(targetPath, 'config.toml'), 'utf8'));
     assert.equal(installed.model, 'published-release');
     assert.deepEqual(installed.features.token_budget, { enabled: true });
+    assert.deepEqual(installed.features.multi_agent_v2, { max_concurrent_threads_per_session: 4 });
     assert.ok(!existsSync(join(targetPath, 'config-thread-memory.toml')));
-    assert.equal(readFileSync(join(targetPath, 'AGENTS.md'), 'utf8'), 'published release instructions\n');
+    assert.equal(readFileSync(join(targetPath, 'AGENTS.md'), 'utf8'), 'published release instructions\n\n## 子代理调度\n\npublished schedule\n');
     assert.doesNotMatch(readFileSync(join(tempDir, 'github-cli.log'), 'utf8'), /winget |gh auth login /);
     assert.doesNotMatch([result.stdout, result.stderr].join('\n'), /mock-github-secret/);
   });
 });
 
-test('UsePublishedRelease DryRun uses the mocked published release without modifying a dirty local checkout target', { skip: !hasPwsh }, () => {
+test('UsePublishedRelease slim DryRun omits multi-agent overrides and models without modifying the target', { skip: !hasPwsh }, () => {
   withTempDir((tempDir) => {
     const { localPath } = createLocalRepository(tempDir);
     const archivePath = createPublishedReleaseArchive(tempDir);
@@ -852,10 +1030,13 @@ test('UsePublishedRelease DryRun uses the mocked published release without modif
     mkdirSync(targetPath, { recursive: true });
     writeFileSync(join(targetPath, 'config.toml'), originalConfig);
 
-    const result = runInstallerWithPublishedReleaseMock(localPath, targetPath, archivePath, ['-DryRun']);
+    const result = runInstallerWithPublishedReleaseMock(localPath, targetPath, archivePath, ['-DryRun', '-Slim']);
 
     assert.equal(result.status, 0, [result.stdout, result.stderr].filter(Boolean).join('\n'));
     assert.match(result.stdout, /\+model = "published-release"/);
+    assert.match(result.stdout, /\+published release instructions/);
+    assert.doesNotMatch(result.stdout, /multi_agent_v2|published schedule|model_catalog_json|models\.local\.json/);
+    assert.doesNotMatch(result.stdout, /published release agent|agents[\\/]reviewer\.toml/);
     assert.doesNotMatch(result.stdout, /^\+\s*\[features\.token_budget/m);
     assert.doesNotMatch(result.stdout, /local-checkout|Pulling latest changes for local branch|Using local repository snapshot/);
     assert.deepEqual(readFileSync(join(targetPath, 'config.toml')), originalConfig);
@@ -1127,6 +1308,45 @@ test('sync removes rollover entries from the managed snapshot and preserves the 
       marketplaces: { 'jxx-codex-plugins': marketplace }
     });
     assert.equal(readFileSync(sourceConfigPath, 'utf8'), originalConfig);
+  });
+});
+
+test('sync splits multi-agent overrides and retains both fragments when syncing a slim home', { skip: !hasPwsh }, () => {
+  withTempDir((tempDir) => {
+    const { localPath } = createLocalRepository(tempDir);
+    const sourcePath = join(tempDir, 'source');
+    const managed = join(localPath, 'managed');
+    const configFragment = join(managed, 'config-multi-agent.toml');
+    const agentsFragment = join(managed, 'AGENTS-multi-agent.md');
+    const multiAgent = { max_concurrent_threads_per_session: 8 };
+    const scheduling = '## 子代理调度\n\nschedule tasks\n\n### Details\n\nmore instructions\n';
+    const board = '## Board 协作\n\nboard\n';
+    const args = ['-Components', 'Config', 'AgentFile'];
+    writeFileSync(join(managed, 'config.toml'), '[features]\nunified_exec = false\n');
+    commitAll(localPath, 'Manage features in the base snapshot');
+    mkdirSync(sourcePath);
+    writeFileSync(join(sourcePath, 'config.toml'), TOML.stringify({
+      features: { unified_exec: true, multi_agent_v2: multiAgent }
+    }));
+    writeFileSync(join(sourcePath, 'AGENTS.md'), ('base\n\n' + scheduling + '\n' + board).replaceAll('\n', '\r\n'));
+    const full = runSync(localPath, sourcePath, args);
+    assert.equal(full.status, 0, full.stdout + full.stderr);
+    assert.deepEqual(TOML.parse(readFileSync(join(managed, 'config.toml'), 'utf8')).features, { unified_exec: true });
+    assert.equal(readFileSync(join(managed, 'AGENTS.md'), 'utf8'), 'base\n\n' + board);
+    const config = readFileSync(configFragment, 'utf8');
+    const instructions = readFileSync(agentsFragment, 'utf8');
+    assert.deepEqual(TOML.parse(config), { features: { multi_agent_v2: multiAgent } });
+    assert.equal(instructions.trimEnd(), scheduling.trimEnd());
+    commitAll(localPath, 'Sync full home');
+
+    writeFileSync(join(sourcePath, 'config.toml'), '[features]\nunified_exec = false\n');
+    writeFileSync(join(sourcePath, 'AGENTS.md'), 'updated\n\n' + board);
+    const slim = runSync(localPath, sourcePath, args);
+    assert.equal(slim.status, 0, slim.stdout + slim.stderr);
+    assert.deepEqual(TOML.parse(readFileSync(join(managed, 'config.toml'), 'utf8')).features, { unified_exec: false });
+    assert.equal(readFileSync(join(managed, 'AGENTS.md'), 'utf8'), 'updated\n\n' + board);
+    assert.equal(readFileSync(configFragment, 'utf8'), config);
+    assert.equal(readFileSync(agentsFragment, 'utf8'), instructions);
   });
 });
 

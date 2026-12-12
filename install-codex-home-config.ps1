@@ -1,7 +1,13 @@
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName = 'Direct')]
 param(
     [Parameter()]
     [string]$TargetCodexPath = (Join-Path $HOME '.codex'),
+
+    [Parameter(ParameterSetName = 'Direct')]
+    [switch]$Slim,
+
+    [Parameter(ParameterSetName = 'Interactive')]
+    [switch]$Interactive,
 
     [Parameter()]
     [switch]$DryRun,
@@ -488,6 +494,9 @@ function Invoke-LatestInstaller {
     $installerLiteral = "'" + $installerPath.Replace("'", "''") + "'"
     $targetLiteral = "'" + $TargetCodexPath.Replace("'", "''") + "'"
     $commandText = "& $installerLiteral -TargetCodexPath $targetLiteral -SkipRepositoryPull"
+    if ($Slim) {
+        $commandText += ' -Slim'
+    }
     if ($DryRun) {
         $commandText += ' -DryRun'
     }
@@ -1228,6 +1237,9 @@ function Install-ConfigFile {
     if ($ModelCatalogJsonPath) {
         $mergeArguments['model-catalog-json'] = $ModelCatalogJsonPath
     }
+    if ($Slim) {
+        $mergeArguments['slim'] = '1'
+    }
     Invoke-ConfigTomlTool -Command 'merge-install' -Arguments $mergeArguments
 }
 
@@ -1281,12 +1293,16 @@ function Test-SnapshotInfo {
         $missingItems.Add('config.toml')
     }
 
-    if ($componentSelection.Config -and -not (Test-Path -LiteralPath (Join-Path $SnapshotInfo.RootPath 'config-thread-memory.toml') -PathType Leaf)) {
-        $missingItems.Add('config-thread-memory.toml')
+    foreach ($name in @('config-thread-memory.toml', 'config-multi-agent.toml')) {
+        if ($componentSelection.Config -and -not (Test-Path -LiteralPath (Join-Path $SnapshotInfo.RootPath $name) -PathType Leaf)) {
+            $missingItems.Add($name)
+        }
     }
 
-    if ($componentSelection.AgentFile -and -not (Test-Path -LiteralPath $SnapshotInfo.AgentsPath -PathType Leaf)) {
-        $missingItems.Add('AGENTS.md')
+    foreach ($name in @('AGENTS.md', 'AGENTS-multi-agent.md')) {
+        if ($componentSelection.AgentFile -and -not (Test-Path -LiteralPath (Join-Path $SnapshotInfo.RootPath $name) -PathType Leaf)) {
+            $missingItems.Add($name)
+        }
     }
 
     if ($componentSelection.AgentFolder -and -not (Test-Path -LiteralPath $SnapshotInfo.AgentDirectoryPath -PathType Container)) {
@@ -1352,9 +1368,11 @@ function Install-Snapshot {
     )
 
     $null = New-Item -ItemType Directory -Path $TargetCodexPath -Force
+    $installModels = -not $Slim -and (Test-Path -LiteralPath $SnapshotInfo.ModelsLocalFilePath -PathType Leaf)
+    $hasTargetModels = Test-Path -LiteralPath (Join-Path $TargetCodexPath 'models.local.json') -PathType Leaf
     $effectiveSelectedComponents = @(
         $SelectedComponents | Where-Object {
-            $_ -ne 'ModelsLocalFile' -or (Test-Path -LiteralPath $SnapshotInfo.ModelsLocalFilePath -PathType Leaf)
+            $_ -ne 'ModelsLocalFile' -or $installModels -or ($Slim -and $hasTargetModels)
         }
     )
     $componentSelection = Get-ComponentSelection -SelectedComponents $effectiveSelectedComponents
@@ -1362,8 +1380,7 @@ function Install-Snapshot {
         $ModelCatalogTargetPath = $TargetCodexPath
     }
     $modelCatalogJsonPath = $null
-    if ((Test-Path -LiteralPath $SnapshotInfo.ModelsLocalFilePath -PathType Leaf) -or
-        (Test-Path -LiteralPath (Join-Path $TargetCodexPath 'models.local.json') -PathType Leaf)) {
+    if ($installModels -or (-not $Slim -and $hasTargetModels)) {
         $modelCatalogJsonPath = Join-Path ([System.IO.Path]::GetFullPath($ModelCatalogTargetPath)) 'models.local.json'
     }
 
@@ -1385,10 +1402,6 @@ function Install-Snapshot {
             continue
         }
 
-        if ($fileInfo.Component -eq 'ModelsLocalFile' -and -not (Test-Path -LiteralPath $fileInfo.SourcePath -PathType Leaf)) {
-            continue
-        }
-
         $destinationPath = Join-Path $TargetCodexPath $fileInfo.Name
         if (Test-Path -LiteralPath $destinationPath -PathType Container) {
             throw "Expected file path but found a directory: $destinationPath"
@@ -1398,11 +1411,29 @@ function Install-Snapshot {
             Install-ConfigFile -SourcePath $fileInfo.SourcePath -DestinationPath $destinationPath -ModelCatalogJsonPath $modelCatalogJsonPath
         }
         elseif ($fileInfo.Component -eq 'ModelsLocalFile') {
+            if ($Slim) {
+                [IO.File]::Delete($destinationPath)
+                $removedPaths += $fileInfo.Name
+                continue
+            }
             Copy-Item -LiteralPath $fileInfo.SourcePath -Destination $destinationPath -Force
         }
         else {
-            Copy-Item -LiteralPath $fileInfo.SourcePath -Destination $destinationPath -Force
-            ConvertTo-LfLineEnding -Path $destinationPath
+            $instructions = [IO.File]::ReadAllText($fileInfo.SourcePath).Replace("`r`n", "`n")
+            if (-not $Slim) {
+                $fragmentPath = Join-Path $SnapshotInfo.RootPath 'AGENTS-multi-agent.md'
+                $section = [IO.File]::ReadAllText($fragmentPath).Replace("`r`n", "`n").TrimEnd()
+                if ($section) {
+                    $board = [regex]::Match($instructions, '(?m)^## Board 协作[ \t]*$')
+                    if ($board.Success) {
+                        $instructions = $instructions.Insert($board.Index, "$section`n`n")
+                    }
+                    else {
+                        $instructions = (($instructions.TrimEnd(), $section) -ne '' -join "`n`n") + "`n"
+                    }
+                }
+            }
+            [IO.File]::WriteAllText($destinationPath, $instructions)
         }
 
         $installedPaths += $fileInfo.Name
@@ -1414,13 +1445,24 @@ function Install-Snapshot {
             throw "Expected directory path but found a file: $targetAgentDirectoryPath"
         }
 
-        if (Test-Path -LiteralPath $targetAgentDirectoryPath -PathType Container) {
-            Remove-Item -LiteralPath $targetAgentDirectoryPath -Recurse -Force
+        if ($Slim) {
+            foreach ($agent in Get-ChildItem -LiteralPath $SnapshotInfo.AgentDirectoryPath -File -Recurse -Force) {
+                $relativePath = [IO.Path]::GetRelativePath($SnapshotInfo.AgentDirectoryPath, $agent.FullName)
+                $targetAgent = Join-Path $targetAgentDirectoryPath $relativePath
+                if (Test-Path -LiteralPath $targetAgent -PathType Leaf) {
+                    [IO.File]::Delete($targetAgent)
+                    $removedPaths += "agents/$relativePath"
+                }
+            }
         }
-
-        Copy-Item -LiteralPath $SnapshotInfo.AgentDirectoryPath -Destination $TargetCodexPath -Recurse -Force
-        ConvertTo-LfLineEnding -Path $targetAgentDirectoryPath
-        $installedPaths += 'agents/'
+        else {
+            if (Test-Path -LiteralPath $targetAgentDirectoryPath -PathType Container) {
+                Remove-Item -LiteralPath $targetAgentDirectoryPath -Recurse -Force
+            }
+            Copy-Item -LiteralPath $SnapshotInfo.AgentDirectoryPath -Destination $TargetCodexPath -Recurse -Force
+            ConvertTo-LfLineEnding -Path $targetAgentDirectoryPath
+            $installedPaths += 'agents/'
+        }
     }
 
     if ($componentSelection.Skill) {
@@ -1921,6 +1963,19 @@ function Invoke-UpdateAction {
 }
 
 try {
+    if ($Interactive) {
+        Write-Host '1. 完整版 - 替换 agents/ 目录, 安装子代理调度和本地模型目录覆盖'
+        Write-Host '2. 精简版 - 移除 agents/ 中的同名文件, 子代理调度覆盖, model_catalog_json 和 models.local.json'
+        do {
+            $choice = Read-Host '请选择安装版本 (1/2, 直接回车取消)'
+            if ([string]::IsNullOrWhiteSpace($choice)) {
+                return
+            }
+            $choice = $choice.Trim()
+        } until ($choice -in '1', '2')
+        $Slim = $choice -eq '2'
+    }
+
     Ensure-PowerShellExecutionPolicy
     if (Test-Path -LiteralPath $TargetCodexPath -PathType Leaf) {
         throw "Target path '$TargetCodexPath' points to a file."

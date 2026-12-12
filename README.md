@@ -1,6 +1,6 @@
 # codex-home-config
 
-用于发布和安装 Codex home 配置. 可安装内容位于 `managed/`, 包括 `config.toml`, `config-thread-memory.toml`, `models.local.json`, `AGENTS.md`, `agents/` 和 `skills/jiangxiaoxu/`.
+用于发布和安装 Codex home 配置. 可安装内容位于 `managed/`, 包括 `config.toml`, `AGENTS.md`, 各自的配置片段, `models.local.json`, `agents/` 和 `skills/jiangxiaoxu/`.
 
 ## 使用前提
 
@@ -14,13 +14,25 @@
 
 ## 安装和更新
 
-直接更新默认的 `$HOME/.codex`:
+无参数时直接将完整版安装到 `$HOME/.codex`, 包含子代理调度覆盖和本地模型目录覆盖.
 
 ```powershell
 pwsh -NoProfile -Command "iwr -useb 'https://raw.githubusercontent.com/jiangxiaoxu/codex-home-config/release/install-codex-home-config.ps1' | iex"
 ```
 
-安装器始终执行默认 `Update`, 不提供 `-Action`, `-Components` 或 Restore 选择.
+使用 `-Slim` 直接安装精简版.
+
+```powershell
+pwsh -NoProfile -Command "& ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/jiangxiaoxu/codex-home-config/release/install-codex-home-config.ps1'))) -Slim"
+```
+
+使用 `-Interactive` 在安装前选择版本. 输入 `1` 安装完整版, 输入 `2` 安装精简版, 直接回车取消.
+
+```powershell
+pwsh -NoProfile -Command "& ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/jiangxiaoxu/codex-home-config/release/install-codex-home-config.ps1'))) -Interactive"
+```
+
+`-Slim` 和 `-Interactive` 不能同时使用. 两者都可以搭配 `-DryRun`, `-TargetCodexPath` 和 `-UsePublishedRelease`.
 
 已安装 `gh` 时, 可以用以下命令在需要时启动浏览器登录, 例如在运行在线 `-DryRun` 前. 在浏览器完成授权即可.
 
@@ -32,9 +44,20 @@ if ($ghAuthExitCode -ne 0) {
 }
 ```
 
+### 精简安装
+
+精简安装会先备份再移除以下内容, 包括其中的本地修改. 再次运行默认安装命令即可恢复仓库提供的完整版.
+
+- `managed/AGENTS-multi-agent.md` 对应 `AGENTS.md` 的 `## 子代理调度` 章节.
+- `managed/config-multi-agent.toml` 对应 `config.toml` 的 `[features.multi_agent_v2]` 及其子项.
+- 不复制 `agents/`. 只删除目标 `agents/` 中与 `managed/agents/` 相对路径相同的文件, 保留本地独有的代理和其他文件.
+- 不复制 `models.local.json`. 删除目标目录已有的 `models.local.json` 和 `config.toml` 中的 `model_catalog_json` 设置, 即使仓库没有模型快照也会清理. 如果该设置指向其他文件, 保留该文件.
+
+两个片段文件都必须存在, 可以为空. 安装后目标目录只生成合并后的 `AGENTS.md` 和 `config.toml`, 不单独复制片段. 同步时按章节标题和显式 TOML 表分别提取内容. 本机缺少对应章节或显式表时, 保留仓库中已有的对应片段, 因此从精简版同步也能保留完整版.
+
 ### 安装时替换或移除的目录
 
-- `agents/` 由快照整目录替换, 本地独有的文件和子目录会被移除.
+- 完整版会用快照替换整个 `agents/` 目录, 本地独有的文件和子目录会被移除. 精简版只移除上述同名文件.
 - `skills/jiangxiaoxu/` 在快照提供时整目录替换. 快照缺少该目录时, 会删除本地同名目录. 此后若 `skills/` 为空, 也会移除它.
 
 ## 本地仓库强制使用已发布版本
@@ -47,12 +70,19 @@ pwsh -NoProfile -File .\install-codex-home-config.ps1 -UsePublishedRelease
 
 该参数可与 `-DryRun` 组合.
 
-## 本地仓库 DryRun
+## 本地仓库安装和预览
 
-在本地仓库中, 可先预览实际安装结果:
+在本地仓库中按需选择一条命令. 去掉 `-DryRun` 即可执行安装.
 
 ```powershell
+# 完整版
 pwsh -NoProfile -File .\install-codex-home-config.ps1 -DryRun
+
+# 精简版
+pwsh -NoProfile -File .\install-codex-home-config.ps1 -Slim -DryRun
+
+# 交互选择
+pwsh -NoProfile -File .\install-codex-home-config.ps1 -Interactive -DryRun
 ```
 
 指定目标路径时:
@@ -65,19 +95,19 @@ pwsh -NoProfile -File .\install-codex-home-config.ps1 -TargetCodexPath '<path>' 
 
 ## 备份
 
-备份保存在 `<TargetCodexPath>/sync_codex-home-config_backup/<timestamp>/`. 每次更新会在替换或移除前备份目标路径中已有的可安装内容. `models.local.json` 是独立的可选 snapshot 文件: 仅在 managed snapshot 和目标文件都存在时备份. 文件会完整复制, 不应用下面的同步排除规则. `models.local.json` 会原样复制, 不处理 CRLF. 更新成功后仅保留最新 5 个备份版本. 更早的版本会移入 Recycle Bin, 移入失败时会永久删除.
+备份保存在 `<TargetCodexPath>/sync_codex-home-config_backup/<timestamp>/`. 每次更新会在替换或移除前备份目标路径中已有的可安装内容. `models.local.json` 是独立的可选 snapshot 文件: 默认仅在 managed snapshot 和目标文件都存在时备份. 精简安装在删除目标文件前始终备份该文件. 文件会完整复制, 不应用下面的同步排除规则. `models.local.json` 会原样复制, 不处理 CRLF. 更新成功后仅保留最新 5 个备份版本. 更早的版本会移入 Recycle Bin, 移入失败时会永久删除.
 
 ## models.local.json 同步策略
 
-`models.local.json` 是独立的可选 snapshot 文件. 同步时, 本地 `.codex/models.local.json` 存在才会原样复制到 `managed/models.local.json`, 不处理 CRLF, 也不受 `config.toml` 同步排除规则影响; 源文件缺失时会跳过并保留 managed 现状. 安装更新时, managed snapshot 存在才会原样复制并覆盖目标文件; snapshot 缺失时会跳过并保留目标现状.
+`models.local.json` 是独立的可选 snapshot 文件. 同步时, 本地 `.codex/models.local.json` 存在才会原样复制到 `managed/models.local.json`, 不处理 CRLF, 也不受 `config.toml` 同步排除规则影响; 源文件缺失时会跳过并保留 managed 现状. 默认安装更新时, managed snapshot 存在才会原样复制并覆盖目标文件; snapshot 缺失时会跳过并保留目标现状.
 
-安装后若目标目录中有 `models.local.json` (来自 snapshot 或目标原有文件), 安装器会将目标 `config.toml` 的 `model_catalog_json` 设置为该文件的绝对路径, 包括使用 `-TargetCodexPath` 指定的自定义目录. `-DryRun` 显示同一实际目标路径, 不写入临时目录路径. 若两处都没有该文件, 安装器不会更改此配置项.
+默认安装后若目标目录中有 `models.local.json` (来自 snapshot 或目标原有文件), 安装器会将目标 `config.toml` 的 `model_catalog_json` 设置为该文件的绝对路径, 包括使用 `-TargetCodexPath` 指定的自定义目录. `-DryRun` 显示同一实际目标路径, 不写入临时目录路径. 若两处都没有该文件, 安装器不会更改此配置项.
 
 ## config.toml 同步策略
 
-配置 snapshot 由两个必需的 TOML 文件组成. `managed/config.toml` 存放基础配置, `managed/config-thread-memory.toml` 仅存放显式的 `[features.token_budget]` table 及其子项. 片段允许为空, 表示不安装该配置. 安装器根据目标安装前的配置决定是否组合该片段, 并在目标目录生成单个 `config.toml`.
+配置 snapshot 由三个必需的 TOML 文件组成. `managed/config.toml` 存放基础配置, `managed/config-multi-agent.toml` 存放上述子代理覆盖, `managed/config-thread-memory.toml` 仅存放显式的 `[features.token_budget]` table 及其子项. 片段允许为空, 表示不安装该配置. 安装器根据目标安装前的配置决定是否组合该片段, 并在目标目录生成单个 `config.toml`.
 
-同步脚本不会上传完整的 `config.toml`. 默认只同步 `managed/config.toml` 中已经管理的顶层配置, 并排除 `features.token_budget` 及下方列出的配置. 基础快照和本机均有 `[features]` 时, 即使筛选后为空仍保留该 table, 以便后续同步普通 feature. `apps` 整张 table 都不会上传. `mcp_servers`, `plugins` 和 `marketplaces` 按仓库中已经管理的名称过滤, 本地新增的条目不会自动进入仓库. `mcp_servers` 筛选后为空时省略整个配置项. `hooks` 只同步 managed snapshot 已管理的字段.
+同步脚本不会上传完整的 `config.toml`. 默认只同步 `managed/config.toml` 中已经管理的顶层配置, 并排除 `features.multi_agent_v2`, `features.token_budget` 及下方列出的配置. 基础快照和本机均有 `[features]` 时, 即使筛选后为空仍保留该 table, 以便后续同步普通 feature. `apps` 整张 table 都不会上传. `mcp_servers`, `plugins` 和 `marketplaces` 按仓库中已经管理的名称过滤, 本地新增的条目不会自动进入仓库. `mcp_servers` 筛选后为空时省略整个配置项. `hooks` 只同步 managed snapshot 已管理的字段.
 
 仅在本地 `[plugins."thread-memory@jxx-codex-plugins"]` 的 `enabled` 为布尔值 `true`, 且本地配置使用显式 `[features.token_budget]` table 时, 才同步 `managed/config-thread-memory.toml`. 插件未启用、未配置、本地缺少该 table 或使用旧式 dotted key/inline table 等定义时, 保留已有片段的原文.
 
@@ -90,7 +120,7 @@ pwsh -NoProfile -File .\install-codex-home-config.ps1 -TargetCodexPath '<path>' 
 
 其他未管理或未变化的顶层条目/表块会保留原始引号, 注释, 布局和行尾. `node_repl` 不参与同步, 因而保留目标文件中的原文.
 
-安装时在 TOML 对象层组合配置, 基础配置在先, `token_budget` 追加为 `features` 的末项. 安装生成的 managed 更新片段遵循组合后的顺序; 与目标 dotted key 的隐式 table 定义冲突时, 在原作用域生成需要更新的字段. publish-sync 分别保留两个 snapshot 文件中已有字段的顺序, 包括嵌套表和 allowlisted MCP child; 允许同步的新增字段按本地顺序追加, 字段值和数组元素顺序以本地配置为准. 顶层条目和 MCP child 仍受现有 allowlist 限制. 未管理的目标顶层条目/表块保留原文中的相对位置.
+安装时在 TOML 对象层组合配置, `multi_agent_v2` 在其他 feature 子表之前, `token_budget` 追加为 `features` 的末项. 安装生成的 managed 更新片段遵循组合后的顺序; 与目标 dotted key 的隐式 table 定义冲突时, 在原作用域生成需要更新的字段. publish-sync 分别保留三个 TOML snapshot 文件中已有字段的顺序, 包括嵌套表和 allowlisted MCP child; 允许同步的新增字段按本地顺序追加, 字段值和数组元素顺序以本地配置为准. 顶层条目和 MCP child 仍受现有 allowlist 限制. 未管理的目标顶层条目/表块保留原文中的相对位置.
 
 例如, 本机包含 `apps.github`, `apps.local_app`, `mcp_servers.docs` 和 `mcp_servers.local_mcp`, 仓库已管理 `mcp_servers.docs`:
 

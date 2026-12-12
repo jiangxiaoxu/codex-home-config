@@ -21,6 +21,7 @@ const { parseTOML } = require('toml-eslint-parser');
 const rolloverPluginId = 'context-window-rollover-reminder@jxx-codex-plugins';
 const threadMemoryPluginId = 'thread-memory@jxx-codex-plugins';
 const threadMemoryFragment = 'config-thread-memory.toml';
+const multiAgentFragment = 'config-multi-agent.toml';
 const tokenBudgetTablePattern = /^[ \t]*\[features\.token_budget\][ \t]*(?:#.*)?\r?$/m;
 const rolloverHook = `${rolloverPluginId}:hooks/hooks.json:post_tool_use:0:0`;
 const secondRolloverHook = `${rolloverPluginId}:hooks/hooks.json:session_start:1:0`;
@@ -29,6 +30,7 @@ function withTempDir(callback) {
   const tempDir = mkdtempSync(join(tmpdir(), 'codex-home-config-test-'));
   try {
     writeFileSync(join(tempDir, threadMemoryFragment), '', 'utf8');
+    writeFileSync(join(tempDir, multiAgentFragment), '', 'utf8');
     callback(tempDir);
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
@@ -207,6 +209,64 @@ test('merge-install preserves a local hook section when the snapshot only manage
   assert.ok(output.includes(localSection), output);
 });
 
+test('merge-install switches multi_agent_v2 independently of token_budget and normalizes legacy forms', () => {
+  withTempDir((tempDir) => {
+    const source = join(tempDir, 'config.toml');
+    const target = join(tempDir, 'target.toml');
+    writeFileSync(source, 'approval_policy = "never"\n');
+    writeFileSync(join(tempDir, multiAgentFragment), '[features.multi_agent_v2]\nenabled = true\n');
+    writeFileSync(join(tempDir, threadMemoryFragment), '[features.token_budget]\nenabled = true\n');
+    const plugin = '[plugins."' + threadMemoryPluginId + '"]\nenabled = true\n';
+    const args = ['tools/config-toml-ops.cjs', 'merge-install', '--source', source, '--target', target, '--output', target];
+    for (const legacy of [
+      '[features]\nlocal = true\n[features.multi_agent_v2.child]\nold = 1\n',
+      'features.local = true\nfeatures.multi_agent_v2.enabled = false\n',
+      'features = { local = true, multi_agent_v2 = { enabled = true } }\n'
+    ]) {
+      writeFileSync(target, 'model_catalog_json = "custom.json" # custom\n' + legacy + plugin);
+      for (const slim of [true, false, true, true]) {
+        const options = slim ? ['--slim', '1'] : [];
+        const result = spawnSync(process.execPath, [...args, ...options, '--model-catalog-json', 'models.local.json'], { encoding: 'utf8' });
+        assert.equal(result.status, 0, result.stderr);
+        const content = readFileSync(target, 'utf8');
+        parseTOML(content);
+        const expected = { local: true, token_budget: { enabled: true } };
+        assert.equal(TOML.parse(content).model_catalog_json, slim ? undefined : 'models.local.json');
+        if (!slim) {
+          expected.multi_agent_v2 = { enabled: true };
+          assert.match(content, /\[features\.multi_agent_v2\]/);
+        }
+        assert.deepStrictEqual(TOML.parse(content).features, expected);
+      }
+    }
+  });
+});
+
+test('publish-sync extracts multi_agent_v2 and retains the previous fragment from a slim source', () => {
+  withTempDir((tempDir) => {
+    const managed = join(tempDir, 'config.toml');
+    const local = join(tempDir, 'local.toml');
+    const fragment = join(tempDir, multiAgentFragment);
+    writeFileSync(managed, '[features]\nlocal = true\n');
+    writeFileSync(fragment, '[features.multi_agent_v2]\nenabled = false\nlimit = 1\n');
+    const args = ['tools/config-toml-ops.cjs', 'publish-sync', '--local', local, '--managed', managed, '--output', managed];
+    writeFileSync(local, '[features.multi_agent_v2]\nlimit = 2\nenabled = true\n[features.multi_agent_v2.child]\nvalue = 3\n');
+    const full = spawnSync(process.execPath, args, { encoding: 'utf8' });
+    assert.equal(full.status, 0, full.stderr);
+    assert.deepStrictEqual(TOML.parse(readFileSync(managed, 'utf8')), { features: {} });
+    const published = readFileSync(fragment, 'utf8');
+    assert.deepStrictEqual(TOML.parse(published), { features: { multi_agent_v2: { enabled: true, limit: 2, child: { value: 3 } } } });
+    assert.ok(published.indexOf('enabled') < published.indexOf('limit'));
+    for (const definition of ['', 'multi_agent_v2.enabled = false\n']) {
+      writeFileSync(local, '[features]\nlocal = false\n' + definition);
+      const slim = spawnSync(process.execPath, args, { encoding: 'utf8' });
+      assert.equal(slim.status, 0, slim.stderr);
+      assert.deepStrictEqual(TOML.parse(readFileSync(managed, 'utf8')), { features: { local: false } });
+      assert.equal(readFileSync(fragment, 'utf8'), published);
+    }
+  });
+});
+
 test('merge-install CLI conditionally combines the thread-memory fragment with base features', () => {
   withTempDir((tempDir) => {
     const sourcePath = join(tempDir, 'source.toml');
@@ -284,6 +344,9 @@ test('the managed thread-memory snapshot is installed idempotently over an expli
     const targetPath = join(tempDir, 'target.toml');
     const base = TOML.parse(readFileSync(sourcePath, 'utf8'));
     const fragment = TOML.parse(readFileSync(fragmentPath, 'utf8'));
+    const multiAgent = TOML.parse(readFileSync(join(process.cwd(), 'managed', multiAgentFragment), 'utf8'));
+    assert.equal(Object.hasOwn(base.features, 'multi_agent_v2'), false);
+    assert.deepStrictEqual(Object.keys(multiAgent.features), ['multi_agent_v2']);
     assert.equal(Object.hasOwn(base.features, 'token_budget'), false);
     assert.deepStrictEqual(Object.keys(fragment), ['features']);
     assert.deepStrictEqual(Object.keys(fragment.features), ['token_budget']);
@@ -304,7 +367,10 @@ test('the managed thread-memory snapshot is installed idempotently over an expli
     const firstOutput = readFileSync(targetPath, 'utf8');
     parseTOML(firstOutput);
     const output = TOML.parse(firstOutput);
-    assert.deepStrictEqual(output.features, { ...base.features, ...fragment.features });
+    assert.deepStrictEqual(output.features, { ...base.features, ...multiAgent.features, ...fragment.features });
+    const featureTables = Object.keys(output.features).filter((name) => typeof output.features[name] === 'object');
+    assert.equal(featureTables[0], 'multi_agent_v2');
+    assert.equal(featureTables.at(-1), 'token_budget');
     assert.match(firstOutput, tokenBudgetTablePattern);
     assert.ok(firstOutput.includes(nodeReplLine), firstOutput);
     assert.ok(firstOutput.includes(equalLine), firstOutput);
@@ -1713,7 +1779,7 @@ test('publish-sync CLI updates the thread-memory fragment independently and pres
   });
 });
 
-test('publish-sync rolls back the base output when replacing the thread-memory fragment fails', () => {
+test('publish-sync rolls back both previous outputs when replacing the thread-memory fragment fails', () => {
   withTempDir((tempDir) => {
     const managedPath = join(tempDir, 'managed.toml');
     const localPath = join(tempDir, 'local.toml');
@@ -1724,7 +1790,7 @@ test('publish-sync rolls back the base output when replacing the thread-memory f
     writeFileSync(managedPath, originalBase);
     writeFileSync(fragmentPath, originalFragment);
     writeFileSync(localPath, TOML.stringify({
-      features: { runtime_metrics: true, token_budget: { enabled: true } },
+      features: { runtime_metrics: true, multi_agent_v2: { enabled: true }, token_budget: { enabled: true } },
       plugins: { [threadMemoryPluginId]: { enabled: true } }
     }), 'utf8');
     mkdirSync(otherOutputDir);
@@ -1758,7 +1824,9 @@ test('publish-sync rolls back the base output when replacing the thread-memory f
       assert.equal(result.status, 0, result.stderr);
       assert.deepStrictEqual(readFileSync(managedPath), originalBase);
       assert.deepStrictEqual(readFileSync(fragmentPath), originalFragment);
+      assert.equal(readFileSync(join(tempDir, multiAgentFragment), 'utf8'), '');
       if (outputPath !== managedPath) {
+        assert.equal(existsSync(join(otherOutputDir, multiAgentFragment)), false);
         assert.equal(existsSync(outputPath), false);
         assert.equal(existsSync(outputFragmentPath), false);
       }

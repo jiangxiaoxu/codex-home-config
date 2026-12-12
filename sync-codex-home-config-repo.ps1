@@ -986,8 +986,17 @@ try {
 
     if ($componentSelection.AgentFile) {
         $managedAgentsPath = Join-Path $repoManagedPath 'AGENTS.md'
-        Copy-ItemIfDifferentPath -SourcePath $sourceAgentsPath -DestinationPath $managedAgentsPath
-        ConvertTo-LfLineEnding -Path $managedAgentsPath
+        $fragmentPath = Join-Path $repoManagedPath 'AGENTS-multi-agent.md'
+        if (-not (Test-Path -LiteralPath $fragmentPath -PathType Leaf)) {
+            throw "Missing managed fragment: $fragmentPath"
+        }
+        $instructions = [IO.File]::ReadAllText($sourceAgentsPath).Replace("`r`n", "`n")
+        $section = [regex]::Match($instructions, '(?ms)^## 子代理调度[ \t]*(?:\n|\z).*?(?=^#{1,2}[ \t]|\z)')
+        if ($section.Success) {
+            [IO.File]::WriteAllText($fragmentPath, $section.Value.TrimEnd() + "`n")
+            $instructions = $instructions.Remove($section.Index, $section.Length)
+        }
+        [IO.File]::WriteAllText($managedAgentsPath, $instructions)
     }
 
     if ($componentSelection.AgentFolder) {
