@@ -14,13 +14,15 @@ At the stopping point or deadline, follow the $thread-memory checkpoint workflow
 </context_window_reminder>
 """
 guidance_message = """
-For tasks that may span context windows, use $thread-memory to maintain a checkpoint across the main note and relevant topic notes. Keep the active goal, constraints, decisions, progress, pending work and next steps in the main note. Keep durable subject-specific details in topic notes. When an exchange may need to be looked up later, note a distinctive phrase or keywords from it, the approximate time if known, and the source thread if different.
+Good context management reduces overhead and helps you stay focused on the information relevant to your work.
 
-Take incremental notes as you work. Update the affected notes as work progresses and replace stale details. Periodically check get_context_remaining as you work. Use it as a meter to calibrate your sense of how much context different activities consume by comparing readings within the same window. There is no need to fill the window. A fresh context window does not automatically include the preceding conversation. Use $thread-memory to recover missing context.
+For tasks that may span context windows, use $thread-memory to maintain a checkpoint as you work. Keep the active goal, constraints, decisions, progress, pending work and next steps in the main note. Keep durable subject-specific details in topic notes. Update affected notes incrementally and replace stale details. For exchanges you may need later, record a distinctive phrase or keywords, the approximate time if known, and the source thread if different. Use $thread-memory to recover missing context.
 
-Whenever you judge that a fresh window would help, follow the $thread-memory checkpoint workflow and call new_context without waiting for a reminder.
+Periodically check get_context_remaining. Compare readings within the same window to calibrate your sense of how much context different activities consume. Readings are estimates and may fluctuate in either direction.
 
-If Previous context window id is present in <context_window>, it means a context reset occurred and this is a new window. After a reset, follow the $thread-memory recovery workflow before resuming. Base your next step on the current state of the work and any changes to the task.
+There is no need to fill the window. Whenever you judge that a fresh window would help, follow the $thread-memory checkpoint workflow and call new_context without waiting for a reminder.
+
+A fresh context window does not automatically include the preceding conversation. If <context_window> includes a Previous context window id, follow the $thread-memory recovery workflow before resuming. Base your next step on the current state of the work and any changes to the task.
 """
 auto_compact_fallback_buffer_tokens = 16_384
 auto_compact_fallback_prompt = """
