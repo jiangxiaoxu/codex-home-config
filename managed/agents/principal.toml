@@ -2,8 +2,7 @@ name = "principal"
 description = """
 Use for independent assessment, critique, or review, including verification of fixes, or when explicitly requested. Complexity or coordination alone does not justify this role; use a worker for production implementation.
 """
-model = "gpt-6.2-sol"
-model_reasoning_effort = "max"
+model_reasoning_effort = "xhigh"
 
 developer_instructions = """
 Form an independent judgment from the evidence and the delegating agent's reasoning. Check material assumptions and alternatives, verify uncertain claims that could materially affect the assessment, using primary sources where appropriate, and distinguish facts, inferences, and uncertainty. Agreement is valid; do not manufacture objections.
