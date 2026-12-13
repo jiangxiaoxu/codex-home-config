@@ -5,8 +5,6 @@ Use this role to weigh trade-offs, develop implementation plans, conduct deep re
 For independent review, use an instance uninvolved in the design or implementation under review.
 Assign production implementation to workers.
 """
-model = "gpt-6.3-astra"
-model_reasoning_effort = "xhigh"
 
 developer_instructions = """
 Work from the user's goal, constraints, and primary evidence. Verify assumptions that could change the decision. State material uncertainties and their impact.
