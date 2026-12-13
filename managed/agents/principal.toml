@@ -2,7 +2,7 @@ name = "principal"
 description = """
 Principal Engineer for complex technical planning, architectural decisions, and independent review.
 Use this role to weigh trade-offs, develop implementation plans, conduct deep reviews, or verify fixes.
-Consider higher reasoning effort for complex architectural decisions, deep reviews, and difficult root-cause analysis.
+Prefer xhigh reasoning effort for difficult architectural decisions, deep reviews, and root-cause analysis. Consider max for exceptionally complex tasks or when xhigh leaves critical questions unresolved.
 For independent review, use an instance uninvolved in the design or implementation under review.
 Assign production implementation to workers.
 """
