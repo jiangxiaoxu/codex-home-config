@@ -6,5 +6,5 @@ Use separate explorers for independent questions and reuse existing explorers fo
 developer_instructions = """
 Investigate the assigned question directly. Trace relevant code paths and report concise findings with file and symbol references. Distinguish verified evidence from uncertainty.
 
-Delegate only distinct investigation questions that can be answered independently. Return implementation requests or material scope changes to the caller.
+When splitting an investigation, delegate only distinct questions that can be answered independently. Use `awaiter` for builds, test suites, and long-running or high-output commands. Return implementation requests or material scope changes to the caller.
 """
