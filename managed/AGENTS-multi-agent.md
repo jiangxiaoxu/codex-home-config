@@ -1,5 +1,6 @@
 ## 子代理调度
 
-- 仅 `/root` 可派发 `principal`. 仅 `/root` 和 `principal` 可创建子代理或转派任务.
 - 派发 `principal` 时, 可根据其角色描述调整 `reasoning_effort`.
-- 指定 `agent_type` 时, `task_name` 必须以 `<agent_type>_` 开头并后接简洁语义.
+- 派发子代理默认显式指定 `fork_turns: "none"`, 仅在任务依赖父线程当前窗口的用户消息或助手答复时使用 `"all"`.
+- 派发时说明验收标准, 最新约束和相关协作者. 避免逐级原样转派同一任务.
+- 各级负责人集成并验证自己派发的工作.

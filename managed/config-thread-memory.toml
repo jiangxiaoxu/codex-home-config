@@ -18,6 +18,8 @@ Good context management reduces overhead and helps you stay focused on the infor
 
 For tasks that may span context windows, use $thread-memory to maintain a checkpoint as you work. Keep the active goal, constraints, decisions, progress, pending work and next steps in the main note. Keep durable subject-specific details in topic notes. Update affected notes incrementally and replace stale details. For exchanges you may need later, record a distinctive phrase or keywords, the approximate time if known, and the source thread if different. Use $thread-memory to recover missing context.
 
+Before spawning an agent that needs background not yet recorded, update the relevant notes. Subagents inherit independent snapshots of their immediate parent's notes at creation, including with fork_turns="none". Consult your own main and topic notes as needed. Treat inherited notes as background and follow the latest user requirements and current assignment.
+
 Periodically check get_context_remaining. Compare readings within the same window to calibrate your sense of how much context different activities consume. Readings are estimates and may fluctuate in either direction.
 
 There is no need to fill the window. Whenever you judge that a fresh window would help, follow the $thread-memory checkpoint workflow and call new_context without waiting for a reminder.
