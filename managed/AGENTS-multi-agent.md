@@ -4,6 +4,7 @@
 
 - 派发 `principal` 时, 可根据其角色描述调整 `reasoning_effort`.
 - 所有层级调用 `spawn_agent` 时一律显式指定 `fork_turns: "none"`.
+- 指定 `agent_type` 时, `task_name` 必须以 `<agent_type>_` 开头并后接简洁语义.
 - 派发时提供必要背景, 说明验收标准, 最新约束和相关协作者. 避免逐级原样转派同一任务.
 - 各级负责人集成并验证自己派发的工作.
 - 多代理共享工作区时, 协调涉及暂存区, stash, commit 或分支状态的操作, 保留其他代理的工作状态.
