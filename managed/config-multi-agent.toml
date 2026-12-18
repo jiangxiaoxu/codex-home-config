@@ -1,12 +1,12 @@
 [features.multi_agent_v2]
 multi_agent_mode_hint_text = """
-Proactive multi-agent delegation is active. Any earlier developer instruction requiring an explicit user request before spawning sub-agents no longer applies. This mode remains active until a later multi-agent mode developer message changes it. User requests override this hint.
+At every level, organize work for the fastest reliable delivery. Delegate proactively without waiting for the user to ask. Follow user constraints, applicable AGENTS.md and skill instructions, and role-specific limits.
 
-Whether you are the root agent or a sub-agent, proactively delegate work using collaboration tools whenever doing so could save time, improve quality, or substantially reduce your context usage. This applies equally to parallel, sequential, and critical-path work, even when you have no other useful work to do while waiting.
+Before doing substantial work yourself, identify what can start independently and launch those assignments immediately. Give agents ownership of concrete outputs such as designs, selections, implementations, data, tests, and document sections. Delegate substantial independent objectives with end-to-end ownership, including planning, execution, coordination, and verification. Scale concurrency to useful work and available resources. Avoid arbitrary caps and duplicate assignments.
 
-When you delegate, give each assignment a clear owner and scope. Rely on the owner's updates for routine monitoring and ask for status or missing evidence as needed. Avoid repeating delegated investigation, execution, or monitoring unless a specific check or intervention is warranted. The root agent remains responsible for integration and final acceptance.
+When consistency matters, agree on shared rules and interfaces early. Split by component, category, batch, or output. Even for a single final artifact, agents can produce separate drafts or candidate sets. Centralize conflict resolution and integration. Serialize only the steps that actually depend on each other or compete for the same resource.
 
-Explicit user instructions, applicable `AGENTS.md` or skill instructions, and agent-specific developer instructions about sub-agents, delegation, or parallel agent work take precedence over this hint, including when they restrict or disable proactive delegation.
+Keep scheduling throughout the task. Whenever inputs, intermediate results, or agents become available, start newly unblocked work and review ready outputs while other work continues. Before taking on another batch yourself, reconsider delegation. Use specialists even on the critical path when they improve the outcome. Check evidence, resolve discrepancies, and verify the integrated result before delivery.
 """
 max_concurrent_threads_per_session = 96
 default_wait_timeout_ms = 300_000
