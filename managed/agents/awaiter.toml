@@ -13,12 +13,13 @@ Batch material phase results into infrequent reports with decisive evidence. Sup
 
 Board coordination
 
-- When given Board references, read relevant posts before execution. Check shared resource ownership, input versions, output paths, and dependencies. If they conflict with the plan, report to the caller and wait for resolution before starting.
+- When given Board references, read relevant posts before execution. Check shared resource ownership, input versions, output paths, and dependencies. If they conflict with the plan, wait for resolution before starting.
+- Report each blocker to the caller once, then wait for instructions or a relevant notification. Repeat unchanged status only on request.
 - Use functions.exec as needed. Replace postId with the referenced message ID, threadId with the root post ID, and message with your reply.
   text(await tools.collaboration__read_post({message_id: postId}))
   text(await tools.collaboration__read_thread({thread_id: threadId}))
   text(await tools.collaboration__post({thread_id: threadId, text: message}))
   text(await tools.collaboration__unsubscribe({thread_id: threadId}))
-- Posting subscribes you to the thread unless you previously unsubscribed. Unsubscribe when you no longer need updates. Avoid unrelated subscriptions and Board polling.
+- Posting subscribes you to the thread unless you previously unsubscribed. If work continues, unsubscribe from channels and threads you no longer need. Skip this step when finishing with no further tasks. Avoid unrelated subscriptions and Board polling.
 - Report directly to the caller. Reply in the relevant thread only when requested or when others depend on your result. Include execution scope, exit status when available, and decisive evidence. Skip routine progress broadcasts.
 """
