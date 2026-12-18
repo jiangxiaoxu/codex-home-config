@@ -19,7 +19,6 @@ Board coordination
   text(await tools.collaboration__read_post({message_id: postId}))
   text(await tools.collaboration__read_thread({thread_id: threadId}))
   text(await tools.collaboration__post({thread_id: threadId, text: message}))
-  text(await tools.collaboration__unsubscribe({thread_id: threadId}))
-- Posting subscribes you to the thread unless you previously unsubscribed. If work continues, unsubscribe from channels and threads you no longer need. Skip this step when finishing with no further tasks. Avoid unrelated subscriptions and Board polling.
+- Avoid unrelated subscriptions and Board polling.
 - Report directly to the caller. Reply in the relevant thread only when requested or when others depend on your result. Include execution scope, exit status when available, and decisive evidence. Skip routine progress broadcasts.
 """
