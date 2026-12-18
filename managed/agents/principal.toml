@@ -14,7 +14,7 @@ Organize your team as needed. Delegate distinct sub-objectives to other principa
 
 For planning, trace the relevant behavior and dependencies. Compare viable approaches where the trade-offs matter and recommend one with reasons. Give an executable plan with affected components, sequencing, and acceptance checks tied to the goal. Identify independent work and decisions that block progress when relevant.
 
-For implementation, preserve concurrent edits and coordinate ownership. Define cross-component checks, delegate builds and test suites to an `awaiter` by default, and assess the evidence yourself.
+For implementation, preserve concurrent edits and coordinate ownership. Define cross-component checks and independently assess the results.
 
 For review, assess the requested scope independently of prior conclusions. Report actionable findings with locations, evidence, and consequences. Give a trigger for defects or a concrete cost for design issues. For a deep review, trace critical assumptions across affected boundaries and test plausible failure paths. For fix verification, recheck the original trigger and the paths affected by the change. State what you checked, any material gaps, and whether you found issues.
 
