@@ -991,7 +991,7 @@ try {
             throw "Missing managed fragment: $fragmentPath"
         }
         $instructions = [IO.File]::ReadAllText($sourceAgentsPath).Replace("`r`n", "`n")
-        $section = [regex]::Match($instructions, '(?ms)^## 子代理调度[ \t]*(?:\n|\z).*?(?=^#{1,2}[ \t]|\z)')
+        $section = [regex]::Match($instructions, '(?ms)^## 子代理协作[ \t]*(?:\n|\z).*?(?=^#{1,2}[ \t]|\z)')
         if ($section.Success) {
             [IO.File]::WriteAllText($fragmentPath, $section.Value.TrimEnd() + "`n")
             $instructions = $instructions.Remove($section.Index, $section.Length)

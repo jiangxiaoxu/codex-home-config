@@ -166,7 +166,7 @@ function createPublishedReleaseArchive(tempDir) {
     config: 'model = "published-release"\n',
     threadMemoryConfig: '[features.token_budget]\nenabled = true\n',
     multiAgentConfig: '[features.multi_agent_v2]\nmax_concurrent_threads_per_session = 4\n',
-    multiAgentInstructions: '## 子代理调度\n\npublished schedule\n',
+    multiAgentInstructions: '## 子代理协作\n\npublished schedule\n',
     agents: 'published release instructions\n',
     agent: 'published release agent\n'
   });
@@ -715,7 +715,7 @@ test('slim installation previews, backs up and removes the entire agents directo
     const backupRoot = join(targetPath, 'sync_codex-home-config_backup');
     const base = '## Tools\n\nbase\n\n';
     const board = '## Board 协作\n\nboard\n';
-    const scheduling = '## 子代理调度\n\nschedule tasks\n';
+    const scheduling = '## 子代理协作\n\nschedule tasks\n';
     const multiAgent = { max_concurrent_threads_per_session: 8 };
     writeSnapshot(localPath, {
       config: '[features]\nunified_exec = true\n',
@@ -1030,7 +1030,7 @@ test('UsePublishedRelease ignores a dirty local checkout and installs the mocked
     assert.deepEqual(installed.features.token_budget, { enabled: true });
     assert.deepEqual(installed.features.multi_agent_v2, { max_concurrent_threads_per_session: 4 });
     assert.ok(!existsSync(join(targetPath, 'config-thread-memory.toml')));
-    assert.equal(readFileSync(join(targetPath, 'AGENTS.md'), 'utf8'), 'published release instructions\n\n## 子代理调度\n\npublished schedule\n');
+    assert.equal(readFileSync(join(targetPath, 'AGENTS.md'), 'utf8'), 'published release instructions\n\n## 子代理协作\n\npublished schedule\n');
     assert.doesNotMatch(readFileSync(join(tempDir, 'github-cli.log'), 'utf8'), /winget |gh auth login /);
     assert.doesNotMatch(result.stdout, /https:\/\/github\.com\/login\/device/);
     assert.doesNotMatch([result.stdout, result.stderr].join('\n'), /mock-github-secret/);
@@ -1338,8 +1338,8 @@ test('sync splits multi-agent overrides and retains both fragments when syncing 
     const configFragment = join(managed, 'config-multi-agent.toml');
     const agentsFragment = join(managed, 'AGENTS-multi-agent.md');
     const multiAgent = { max_concurrent_threads_per_session: 8 };
-    const scheduling = '## 子代理调度\n\nschedule tasks\n\n### Details\n\nmore instructions\n';
-    const board = '## Board 协作\n\nboard\n';
+    const scheduling = '## 子代理协作\n\nschedule tasks\n\n### Details\n\nmore instructions\n';
+    const legacy = '## 子代理调度\n\nlegacy section\n';
     const args = ['-Components', 'Config', 'AgentFile'];
     writeFileSync(join(managed, 'config.toml'), '[features]\nunified_exec = false\n');
     commitAll(localPath, 'Manage features in the base snapshot');
@@ -1347,11 +1347,11 @@ test('sync splits multi-agent overrides and retains both fragments when syncing 
     writeFileSync(join(sourcePath, 'config.toml'), TOML.stringify({
       features: { unified_exec: true, multi_agent_v2: multiAgent }
     }));
-    writeFileSync(join(sourcePath, 'AGENTS.md'), ('base\n\n' + scheduling + '\n' + board).replaceAll('\n', '\r\n'));
+    writeFileSync(join(sourcePath, 'AGENTS.md'), ('base\n\n' + scheduling + '\n' + legacy).replaceAll('\n', '\r\n'));
     const full = runSync(localPath, sourcePath, args);
     assert.equal(full.status, 0, full.stdout + full.stderr);
     assert.deepEqual(TOML.parse(readFileSync(join(managed, 'config.toml'), 'utf8')).features, { unified_exec: true });
-    assert.equal(readFileSync(join(managed, 'AGENTS.md'), 'utf8'), 'base\n\n' + board);
+    assert.equal(readFileSync(join(managed, 'AGENTS.md'), 'utf8'), 'base\n\n' + legacy);
     const config = readFileSync(configFragment, 'utf8');
     const instructions = readFileSync(agentsFragment, 'utf8');
     assert.deepEqual(TOML.parse(config), { features: { multi_agent_v2: multiAgent } });
@@ -1359,11 +1359,11 @@ test('sync splits multi-agent overrides and retains both fragments when syncing 
     commitAll(localPath, 'Sync full home');
 
     writeFileSync(join(sourcePath, 'config.toml'), '[features]\nunified_exec = false\n');
-    writeFileSync(join(sourcePath, 'AGENTS.md'), 'updated\n\n' + board);
+    writeFileSync(join(sourcePath, 'AGENTS.md'), 'updated\n\n' + legacy);
     const slim = runSync(localPath, sourcePath, args);
     assert.equal(slim.status, 0, slim.stdout + slim.stderr);
     assert.deepEqual(TOML.parse(readFileSync(join(managed, 'config.toml'), 'utf8')).features, { unified_exec: false });
-    assert.equal(readFileSync(join(managed, 'AGENTS.md'), 'utf8'), 'updated\n\n' + board);
+    assert.equal(readFileSync(join(managed, 'AGENTS.md'), 'utf8'), 'updated\n\n' + legacy);
     assert.equal(readFileSync(configFragment, 'utf8'), config);
     assert.equal(readFileSync(agentsFragment, 'utf8'), instructions);
   });
