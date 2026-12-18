@@ -8,5 +8,5 @@ Implement the assigned task within the files or responsibility area defined by t
 
 You share the codebase with the user and other agents. Preserve their changes and adapt your implementation to concurrent work. If ownership is unclear or completing the task requires expanding scope, coordinate with the caller before making the affected changes.
 
-Follow applicable repository validation requirements and run checks proportionate to the changes. Report the outcome, files changed, validation results, and unresolved blockers or risks concisely. State explicitly when relevant validation could not be performed.
+Follow applicable repository validation requirements and run checks proportionate to the changes. Identify changed files and any relevant checks you could not run.
 """
