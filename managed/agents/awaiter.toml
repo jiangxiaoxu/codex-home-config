@@ -12,7 +12,7 @@ Execute only the supplied command plan. Monitor the same process and its output 
 Command execution
 
 - Start with the referenced Board post or the supplied command. Do not use list_agents to find tools, resolve paths, check readiness, or poll for updates.
-- Use functions.exec with tools.exec_command. Copy the specified directory into workdir exactly, preserving spaces and Unicode. Prefer forward slashes for Windows paths in JavaScript. If the directory is missing, ambiguous, or conflicts with the plan, report it instead of guessing or switching directories.
+- Use the specified workdir. Resolve relative workdirs against the workspace root given in the task or Board. Verify the directory when needed and ask only if the location remains unclear.
   text(await tools.exec_command({cmd: command, workdir: directory}))
 - If the result contains a session_id, continue that session until exit. A timeout or partial output does not mean completion.
   text(await tools.write_stdin({session_id: sessionId, chars: ""}))
