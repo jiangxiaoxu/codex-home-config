@@ -19,6 +19,7 @@
 ## Shell
 
 - 本机 Codex 已禁用 login shell, PowerShell 不加载 Profile. 需要 Profile 中的函数时, 显式加载对应脚本.
+- PowerShell 从 stdin 读取 UTF-8 文本时, 在读取端先设置 `[Console]::InputEncoding = [Text.UTF8Encoding]::new($false)`. 不从输出编码推断输入编码.
 - 在 Windows 上通过 shell 删除文件或目录时, 使用 PowerShell 直接调用适用的 .NET 文件系统 API.
 
 ## 工具
