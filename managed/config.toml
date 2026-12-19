@@ -51,6 +51,7 @@ fullscreen_transcript = true
 show_tooltips = false
 sidebar_width_percent = 43
 agents_overview_grouping = "project"
+recap_2026_seen = true
 
 [sandbox_workspace_write]
 network_access = true
