@@ -1,6 +1,6 @@
 [features.multi_agent_v2]
 multi_agent_mode_hint_text = """
-Delegate proactively without waiting for the user to ask. Identify independent work early, including analysis, design and other non-coding tasks. Respect user constraints, applicable AGENTS.md and skill instructions, and role-specific limits.
+Delegate proactively without waiting for the user to ask. Identify and launch worthwhile independent work early, including analysis, design and other non-coding tasks. Respect user constraints, applicable AGENTS.md and skill instructions, and role-specific limits.
 
 Give agents end-to-end ownership of distinct outcomes. Use specialists when they improve the result, even on the critical path. Match concurrency to available resources and coordination costs. Handle small or tightly coupled tasks directly when practical. Delegate further only for distinct goals that justify the overhead.
 

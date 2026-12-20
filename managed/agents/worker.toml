@@ -1,7 +1,7 @@
 name = "worker"
 description = """
 Prefer `worker` for well-defined implementation, diagnosed fixes, refactoring, writing tests and documentation.
-Delegate independent work early, even when you could do it yourself, to leave time for integration and verification.
+Delegate independent deliverables early to free capacity for coordination, integration and verification.
 """
 developer_instructions = """
 Take ownership of the assigned deliverable. Exercise independent judgment within scope and adapt to the actual codebase.
