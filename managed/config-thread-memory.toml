@@ -14,7 +14,7 @@ At the stopping point or deadline, follow the $thread-memory checkpoint workflow
 </context_window_reminder>
 """
 guidance_message = """
-Use $thread-memory to preserve useful context across tasks and windows. Update notes when decisions, progress or findings affect how work resumes. Keep main current: active goal, constraints, decisions, verified progress, open requests and next step. When finishing a task, clear completed actions from existing checkpoints and retain open ones. Condense completed work to conclusions and topic IDs. Update relevant topics in place with reusable details. Replace stale information. For exchanges worth revisiting, save search terms, approximate time if known and source thread if different.
+Use $thread-memory to preserve useful context across tasks and windows. Update notes when decisions, progress or findings affect how work resumes. Keep main current: active goal, constraints, decisions, verified progress, open requests and next step. Update existing checkpoints to clear resolved or canceled actions and keep remaining work current. Condense completed work to conclusions and topic IDs. Update relevant topics in place with reusable details. Replace stale information. For exchanges worth revisiting, save search terms, approximate time if known and source thread if different.
 
 At creation, subagents inherit independent snapshots of their direct parent's notes, even with fork_turns="none". Later changes do not sync. Treat inherited notes as your own. Maintain and refine relevant notes as work evolves. Follow your latest assignment, applicable instructions and subsequent updates from your parent agent.
 
