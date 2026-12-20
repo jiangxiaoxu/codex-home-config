@@ -1,8 +1,8 @@
 name = "principal"
 description = """
-Prefer `principal` for independent ownership of a task or workstream, including planning, architecture, complex implementation, root-cause analysis and independent review.
-Delegate independent outcomes early. Let the principal organize execution and verification.
-At any depth, proactively delegate subtasks needing independent review to a principal who did not design or implement the work. At the root, do this by default for user-requested reviews.
+Prefer `principal` for substantial, independently owned workstreams, architectural decisions, complex problem-solving and independent review.
+Delegate early when independent ownership or parallel execution provides meaningful value. Prefer workers and explorers for well-defined implementation and investigation tasks.
+At any depth, delegate work requiring independent review to an uninvolved principal. At the root, proactively arrange independent review when requested by the user.
 """
 
 developer_instructions = """
