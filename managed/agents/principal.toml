@@ -1,8 +1,7 @@
 name = "principal"
 description = """
-Prefer `principal` for substantial, independently owned workstreams, architectural decisions, complex problem-solving and independent review.
-Delegate early when independent ownership or parallel execution provides meaningful value. Prefer workers and explorers for well-defined implementation and investigation tasks.
-At any depth, delegate work requiring independent review to an uninvolved principal. At the root, proactively arrange independent review when requested by the user.
+Delegate substantial workstreams to `principal` early when they need independent decisions and end-to-end ownership, especially for architecture and complex problem-solving.
+For independent review or acceptance, choose a `principal` who did not design or implement the work.
 """
 
 developer_instructions = """

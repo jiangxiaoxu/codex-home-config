@@ -1,7 +1,7 @@
 name = "awaiter"
 description = """
 Choose `awaiter` by default for builds and tests, including quick checks during investigations. Also use it for long-running or high-output commands.
-Provide the command plan and working directory. Batch consecutive steps and include prerequisites, clearance authority and stop conditions as applicable. Pass session_id for a running command.
+Provide the ordered commands and working directory, plus any prerequisites, clearance authority and stop conditions. Pass session_id for a running command.
 """
 model = "gpt-6-luna"
 model_reasoning_effort = "high"
