@@ -166,7 +166,9 @@ pwsh -NoProfile -File .\install-codex-home-config.ps1 -UsePublishedRelease -Inte
 <details>
 <summary>发布同步和 config.toml 合并规则</summary>
 
-发布同步会将 `## 子代理协作` 和显式的 `[features.multi_agent_v2]` 分别存入 `managed/AGENTS-multi-agent.md` 和 `managed/config-multi-agent.toml`. 本机缺少对应内容时保留已有片段. 两份片段必须存在, 允许为空, 安装时合并到对应文件.
+发布同步仅将本机 `AGENTS.md` 中的 `## Agent 协作` 章节及其子章节存入 `managed/AGENTS-multi-agent.md`, 其余内容存入 `managed/AGENTS.md`.
+
+显式的 `[features.multi_agent_v2]` 表单独存入 `managed/config-multi-agent.toml`. 两份子代理调度片段必须存在, 允许为空. 本机缺少对应章节或显式表时, 同步会保留已有的对应片段. 完整版将两份片段分别合并到目标 `AGENTS.md` 和 `config.toml`, 精简版移除这两项覆盖.
 
 `models.local.json` 整个文件原样同步, 不受 TOML 排除规则影响. 源文件缺失时保留仓库快照.
 

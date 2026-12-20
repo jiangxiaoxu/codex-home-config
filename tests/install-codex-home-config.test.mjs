@@ -166,7 +166,7 @@ function createPublishedReleaseArchive(tempDir) {
     config: 'model = "published-release"\n',
     threadMemoryConfig: '[features.token_budget]\nenabled = true\n',
     multiAgentConfig: '[features.multi_agent_v2]\nmax_concurrent_threads_per_session = 4\n',
-    multiAgentInstructions: '## 子代理协作\n\npublished schedule\n',
+    multiAgentInstructions: '## Agent 协作\n\npublished schedule\n',
     agents: 'published release instructions\n',
     agent: 'published release agent\n'
   });
@@ -715,7 +715,7 @@ test('slim installation previews, backs up and removes the entire agents directo
     const backupRoot = join(targetPath, 'sync_codex-home-config_backup');
     const base = '## Tools\n\nbase\n\n';
     const board = '## Board 协作\n\nboard\n';
-    const scheduling = '## 子代理协作\n\nschedule tasks\n';
+    const scheduling = '## Agent 协作\n\nschedule tasks\n';
     const multiAgent = { max_concurrent_threads_per_session: 8 };
     writeSnapshot(localPath, {
       config: '[features]\nunified_exec = true\n',
@@ -1030,7 +1030,7 @@ test('UsePublishedRelease ignores a dirty local checkout and installs the mocked
     assert.deepEqual(installed.features.token_budget, { enabled: true });
     assert.deepEqual(installed.features.multi_agent_v2, { max_concurrent_threads_per_session: 4 });
     assert.ok(!existsSync(join(targetPath, 'config-thread-memory.toml')));
-    assert.equal(readFileSync(join(targetPath, 'AGENTS.md'), 'utf8'), 'published release instructions\n\n## 子代理协作\n\npublished schedule\n');
+    assert.equal(readFileSync(join(targetPath, 'AGENTS.md'), 'utf8'), 'published release instructions\n\n## Agent 协作\n\npublished schedule\n');
     assert.doesNotMatch(readFileSync(join(tempDir, 'github-cli.log'), 'utf8'), /winget |gh auth login /);
     assert.doesNotMatch(result.stdout, /https:\/\/github\.com\/login\/device/);
     assert.doesNotMatch([result.stdout, result.stderr].join('\n'), /mock-github-secret/);
@@ -1338,8 +1338,8 @@ test('sync splits multi-agent overrides and retains both fragments when syncing 
     const configFragment = join(managed, 'config-multi-agent.toml');
     const agentsFragment = join(managed, 'AGENTS-multi-agent.md');
     const multiAgent = { max_concurrent_threads_per_session: 8 };
-    const scheduling = '## 子代理协作\n\nschedule tasks\n\n### Details\n\nmore instructions\n';
-    const legacy = '## 子代理调度\n\nlegacy section\n';
+    const scheduling = '## Agent 协作\n\nschedule tasks\n\n### Board 协作\n\nmore instructions\n';
+    const legacy = '## 子代理协作\n\nprevious section\n\n## 子代理调度\n\nlegacy section\n';
     const args = ['-Components', 'Config', 'AgentFile'];
     writeFileSync(join(managed, 'config.toml'), '[features]\nunified_exec = false\n');
     commitAll(localPath, 'Manage features in the base snapshot');
