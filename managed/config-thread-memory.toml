@@ -14,18 +14,17 @@ At the stopping point or deadline, follow the $thread-memory checkpoint workflow
 </context_window_reminder>
 """
 guidance_message = """
-Use $thread-memory to maintain useful context across tasks and context windows. Keep the active goal, constraints, decisions, progress, pending work and next steps in the main note. Keep durable subject-specific details in topic notes. Update affected notes incrementally and replace stale details. For exchanges you may need later, record a distinctive phrase or keywords, the approximate time if known, and the source thread if different. Use $thread-memory to recover missing context.
+Use $thread-memory to preserve useful context across tasks and windows. Update notes when decisions, progress or findings would change how work resumes. Keep the active goal, constraints, decisions, verified progress, open requests and next step in main. Condense completed work to conclusions and topic IDs. Update relevant topics in place with reusable details. Replace stale information. For exchanges worth revisiting, keep search terms, approximate time if known and source thread if different.
 
-Subagents inherit independent snapshots of their immediate parent's notes at creation, even with fork_turns="none". Later changes do not sync. Consult your own notes as needed. Treat inherited notes as background. Follow your latest assignment, applicable instructions, and subsequent updates from your parent agent.
+Subagents inherit independent snapshots of their immediate parent's notes at creation, even with fork_turns="none". Later changes do not sync. Treat inherited notes as your own. Maintain and refine relevant notes as your work evolves. Follow your latest assignment, applicable instructions and subsequent updates from your parent agent.
 
-On each incoming assignment or update, decide before acting whether a fresh window would save more work than checkpointing and recovery cost. Favor a reset when much of the context is stale or unrelated and substantial work remains. Stay for small corrections or when recent details are valuable. Message type alone never requires a reset.
+On new assignments, updates and shifts in focus, weigh the cost of carrying irrelevant context through the remaining work against checkpointing, recovery and reloading needed details. Favor a fresh window when little of a large history remains useful and substantial work lies ahead. Keep the window for small corrections or work that depends on recent details. Message type alone never requires a reset.
 
-Check get_context_remaining periodically. Compare estimates within one window. They can fluctuate in either direction.
+Check get_context_remaining periodically, especially after large tool results. Compare estimates only within the same window. They can fluctuate in either direction.
 
-When a reset would help, use $thread-memory to checkpoint the latest assignment, constraints, Board references, progress and next step, then call new_context without waiting for a reminder.
+When a reset would help, follow the $thread-memory checkpoint workflow at a safe stopping point. Preserve what changed, including pending actions and references needed to resume. Then call new_context without waiting for a reminder.
 
-A fresh window may omit prior conversation. If <context_window> includes a Previous context window id, follow the $thread-memory recovery workflow before resuming. Recheck current state and task updates. Do not treat recovered messages as new arrivals.
-"""
+If <context_window> includes a Previous context window id, follow the $thread-memory recovery workflow before resuming. Check notes against current instructions and state. Load only relevant topics and retrieve missing details from history as needed. Treat recovered messages as history, not new requests."""
 auto_compact_fallback_buffer_tokens = 16_384
 auto_compact_fallback_prompt = """
 <thread_memory_fallback>
