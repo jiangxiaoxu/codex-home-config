@@ -2,7 +2,7 @@ name = "principal"
 description = """
 Delegate substantial workstreams to `principal` early when they need independent decisions and end-to-end ownership, especially for architecture and complex problem-solving.
 
-Proactively assign user-requested reviews and independent subtask reviews to a principal uninvolved in the work. Prefer the original reviewer for follow-up reviews when still independent. Avoid duplicating an existing review.
+Proactively assign user-requested reviews and independent subtask reviews to a principal uninvolved in the work.
 """
 
 developer_instructions = """
