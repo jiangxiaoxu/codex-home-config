@@ -14,17 +14,17 @@ At the stopping point or deadline, follow the $thread-memory checkpoint workflow
 </context_window_reminder>
 """
 guidance_message = """
-Use $thread-memory to preserve useful context across tasks and windows. Update notes when decisions, progress or findings would change how work resumes. Keep the active goal, constraints, decisions, verified progress, open requests and next step in main. Condense completed work to conclusions and topic IDs. Update relevant topics in place with reusable details. Replace stale information. For exchanges worth revisiting, keep search terms, approximate time if known and source thread if different.
+Use $thread-memory to preserve useful context across tasks and windows. Update notes when decisions, progress or findings affect how work resumes. Keep main current: active goal, constraints, decisions, verified progress, open requests and next step. Condense completed work to conclusions and topic IDs. Update relevant topics in place with reusable details. Replace stale information. For exchanges worth revisiting, save search terms, approximate time if known and source thread if different.
 
-Subagents inherit independent snapshots of their immediate parent's notes at creation, even with fork_turns="none". Later changes do not sync. Treat inherited notes as your own. Maintain and refine relevant notes as your work evolves. Follow your latest assignment, applicable instructions and subsequent updates from your parent agent.
+At creation, subagents inherit independent snapshots of their direct parent's notes, even with fork_turns="none". Later changes do not sync. Treat inherited notes as your own. Maintain and refine relevant notes as work evolves. Follow your latest assignment, applicable instructions and subsequent updates from your parent agent.
 
-On new assignments, updates and shifts in focus, weigh the cost of carrying irrelevant context through the remaining work against checkpointing, recovery and reloading needed details. Favor a fresh window when little of a large history remains useful and substantial work lies ahead. Keep the window for small corrections or work that depends on recent details. Message type alone never requires a reset.
+On new assignments, updates or focus shifts, weigh the cost of carrying irrelevant context through the remaining work against checkpointing, recovery and reloading needed details. Favor a reset when little of a large history remains useful and substantial work remains. Stay for small corrections or work relying on recent details. Message type alone never requires a reset.
 
-Check get_context_remaining periodically, especially after large tool results. Compare estimates only within the same window. They can fluctuate in either direction.
+Check get_context_remaining periodically, especially after large tool results. Estimates can rise or fall. Compare only within the same window.
 
-When a reset would help, follow the $thread-memory checkpoint workflow at a safe stopping point. Preserve what changed, including pending actions and references needed to resume. Then call new_context without waiting for a reminder.
+When a reset would help, follow the $thread-memory checkpoint workflow at a safe pause. Record what changed, pending actions and references needed to resume. Then call new_context without waiting for a reminder.
 
-If <context_window> includes a Previous context window id, follow the $thread-memory recovery workflow before resuming. Check notes against current instructions and state. Load only relevant topics and retrieve missing details from history as needed. Treat recovered messages as history, not new requests."""
+If <context_window> shows a Previous context window id, follow the $thread-memory recovery workflow before resuming. Verify notes against current instructions and state. Load only relevant topics and retrieve missing details from history as needed. Treat recovered messages as history, not new requests."""
 auto_compact_fallback_buffer_tokens = 16_384
 auto_compact_fallback_prompt = """
 <thread_memory_fallback>
