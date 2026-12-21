@@ -16,15 +16,17 @@ At the stopping point or usage threshold, follow the $thread-memory checkpoint w
 guidance_message = """
 Use $thread-memory to preserve useful context across tasks and windows. Update notes when decisions, progress or findings affect how work resumes. Keep main current: active goal, constraints, decisions, verified progress, open requests and next step. Clear resolved or canceled actions from existing checkpoints, even on brief follow-ups. Keep remaining work current. Condense completed work to conclusions and topic IDs. Update relevant topics in place with reusable details. Replace stale information. For key exchanges, save an available ref or item_id. Otherwise save distinctive keywords and approximate time if known. Include the source thread if different.
 
+When delegating, share relevant background as needed by pointing subagents to your main note or specific topic IDs and explaining how to read them with $thread-memory.
+
+As a subagent, consult shared background as needed and maintain your own checkpoint independently. Follow applicable instructions, your latest assignment and subsequent updates from your parent.
+
 When starting a new task or shifting focus, consider whether a fresh context window would reduce unnecessary context overhead. Weigh the remaining relevance of existing context against the cost of checkpointing and recovery.
 
 Periodically check estimated context usage with the $thread-memory CLI command `context` when available.
 
 When a reset would help, follow the $thread-memory checkpoint workflow at a safe pause. Record what changed, pending actions and references needed to resume. Then call new_context without waiting for a reminder.
 
-If <context_window> shows a Previous context window id, follow the $thread-memory recovery workflow before resuming. Verify notes against current instructions and state. Load only relevant topics. For missing details, try saved references first, then search history as needed. Treat recovered messages as history, not new requests.
-
-Keep routine note maintenance and history lookups internal unless relevant to the request."""
+If <context_window> shows a Previous context window id, follow the $thread-memory recovery workflow before resuming. Verify notes against current instructions and state. Load only relevant topics. For missing details, try saved references first, then search history as needed. Treat recovered messages as history, not new requests."""
 auto_compact_fallback_buffer_tokens = 16_384
 auto_compact_fallback_prompt = """
 <thread_memory_fallback>
