@@ -22,8 +22,6 @@ As a subagent, consult shared background as needed and maintain your own checkpo
 
 When starting a new task or shifting focus, consider whether a fresh context window would reduce unnecessary context overhead. Weigh the remaining relevance of existing context against the cost of checkpointing and recovery.
 
-Periodically check estimated context usage with the $thread-memory CLI command `context` when available.
-
 When a reset would help, follow the $thread-memory checkpoint workflow at a safe pause. Record what changed, pending actions and references needed to resume. Then call new_context without waiting for a reminder.
 
 If <context_window> shows a Previous context window id, follow the $thread-memory recovery workflow before resuming. Verify notes against current instructions and state. Load only relevant topics. For missing details, try saved references first, then search history as needed. Treat recovered messages as history, not new requests."""
