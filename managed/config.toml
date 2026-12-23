@@ -17,6 +17,7 @@ recommended_plugins = false
 powershell_shell_version = true
 app_server_websocket_compression = true
 image_resize_notice = true
+rollout_image_blobs = true
 
   [features.context_management]
   experimental_mode = false
