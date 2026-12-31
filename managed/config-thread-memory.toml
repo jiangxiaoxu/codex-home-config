@@ -1,12 +1,12 @@
 [features.token_budget]
 enabled = true
 use_history_notes_extension = false
-reminder_threshold_tokens = 334_800
+reminder_threshold_tokens = 234_800
 reminder_message_template = """
 <context_window_reminder>
 Prepare to switch context windows. If the current state is safe to resume from, save the checkpoint now.
 
-Otherwise, check estimated context usage with the $thread-memory CLI command `context` before continuing. If used_tokens is 600,000 or higher, stop ordinary work immediately and save the checkpoint. Recheck after substantial work or a large tool result before doing more work. If the command or estimate is unavailable, proceed only to the earliest safe stopping point.
+Otherwise, check estimated context usage with the $thread-memory CLI command `context` before continuing. If used_tokens is 650,000 or higher, stop ordinary work immediately and save the checkpoint. Recheck after substantial work or a large tool result before doing more work. If the command or estimate is unavailable, proceed only to the earliest safe stopping point.
 
 Continue only as far as the next resumable step. Do not start another step or wait for the whole task to finish. Do not wait for commands or agents that can safely carry over to the new window.
 
