@@ -6,7 +6,7 @@ Give agents end-to-end ownership of distinct outcomes. Use specialists when they
 
 Keep scheduling as work progresses. Start newly unblocked tasks promptly, avoid duplicate assignments, and integrate results as they arrive. Coordinate dependencies directly, resolve conflicts close to the work, and verify the integrated outcome.
 """
-max_concurrent_threads_per_session = 96
+max_concurrent_threads_per_session = 64
 default_wait_timeout_ms = 300_000
 enabled = true
 preserve_fork_prefix = false
